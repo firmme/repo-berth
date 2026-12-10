@@ -6,16 +6,16 @@
 
 ### Windows x64
 
-已有 [Scoop](https://scoop.sh/) 时，在 PowerShell 运行：
+需要 Git 和 Microsoft Edge WebView2 Runtime。已有 [Scoop](https://scoop.sh/) 时，在 PowerShell 运行：
 
 ```powershell
 scoop bucket add firmme https://github.com/firmme/scoop-bucket
 scoop install firmme/repo-berth
 ```
 
-已经添加过 `firmme` 源就跳过第一行。也可从 [GitHub Releases](https://github.com/firmme/repo-berth/releases) 下载 Windows x64 ZIP 并解压运行。手动安装需要 Git 和 WebView2。
+已经添加过 `firmme` 源时，跳过第一行；若找不到包，先运行 `scoop update`。也可从 [GitHub Releases](https://github.com/firmme/repo-berth/releases) 下载 Windows x64 ZIP 并解压运行。
 
-WinGet 尚未上架，提交中的 Microsoft Defender 校验正在排查。遇到安全拦截时，不要关闭防护或强行运行。
+WinGet 尚未上架，[提交](https://github.com/microsoft/winget-pkgs/pull/502167)中的 Microsoft Defender 校验正在排查。遇到安全拦截时，不要关闭防护或强行运行。
 
 ### macOS（Apple 芯片）
 
