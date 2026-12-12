@@ -648,6 +648,47 @@ describe("multiple local copies", () => {
     });
     return state;
   }
+  it("links a synced repository and keeps the same local copy after removal", async () => {
+    const state = multiState();
+    const user = userEvent.setup();
+    const copy = state.checkouts[0];
+    copy.remotes = [];
+    mountRepository(state, undefined, (method, id, op, name, _old, url) => {
+      if (method !== "ChangeRemote") return;
+      copy.remotes = op === "remove" ? [] : [{ name, url }];
+      copy.repositoryId = op === "remove" ? "" : "shared";
+    });
+    const setup = await screen.findByRole<HTMLButtonElement>("button", { name: /关联远程仓库/ });
+    await waitFor(() => expect(setup.disabled).toBe(false));
+    await user.click(setup);
+    const settings = within(await screen.findByRole("dialog", { name: "仓库设置" }));
+    await user.type(settings.getByLabelText("GitHub 仓库"), "proj");
+    await user.click(settings.getByRole("button", { name: /org\/project/ }));
+    await user.click(settings.getByRole("button", { name: "保存远端" }));
+    const url = state.repositories[0].cloneUrl;
+    await settings.findByDisplayValue(url);
+    expect(mocks.api).toHaveBeenCalledWith("ChangeRemote", copy.id, "add", "origin", "", url);
+    await user.click(settings.getByRole("button", { name: "移除" }));
+    expect(mocks.api).not.toHaveBeenCalledWith("ChangeRemote", copy.id, "remove", "origin", url, "");
+    await user.click(settings.getByRole("button", { name: "确认移除" }));
+    await settings.findByLabelText("GitHub 仓库");
+    expect(mocks.api).toHaveBeenCalledWith("ChangeRemote", copy.id, "remove", "origin", url, "");
+    expect(settings.getByLabelText<HTMLSelectElement>("本地副本").value).toBe(copy.id);
+  });
+  it("keeps an edited address available for correction when Git rejects it", async () => {
+    const user = userEvent.setup();
+    mountRepository(multiState(), undefined, (method) => {
+      if (method === "ChangeRemote") throw new Error("地址已变化");
+    });
+    const settings = within(await openRepositorySettings(user));
+    await user.click(settings.getByRole("button", { name: "修改" }));
+    const input = settings.getByLabelText("修改 origin 的地址");
+    await user.clear(input);
+    await user.type(input, "https://github.com/org/new");
+    await user.click(settings.getByRole("button", { name: "保存远端" }));
+    expect(await settings.findByText("地址已变化")).toBeTruthy();
+    expect(settings.getByDisplayValue("https://github.com/org/new")).toBeTruthy();
+  });
   it("explains missing cloud access while keeping the bound local copy available", async () => {
     const state = multiState();
     const user = userEvent.setup();

@@ -94,6 +94,7 @@ interface Methods {
   MarkVisited: (id: string) => void;
   SaveGroup: (group: Group) => string;
   DeleteGroup: (id: string) => void;
+  ChangeRemote: (id: string, operation: "add" | "edit" | "remove", name: string, expected: string, address: string) => void;
   ConvertRemoteHTTPS: (id: string, remote: string) => void;
   OpenCheckout: (id: string, kind: string) => void;
   OpenRepository: (id: string) => void;

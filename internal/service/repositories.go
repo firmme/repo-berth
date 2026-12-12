@@ -694,16 +694,8 @@ func (s *Service) DeleteGroup(id string) error {
 	})
 }
 func (s *Service) ConvertRemoteHTTPS(checkoutID, remote string) error {
-	c, err := s.checkout(checkoutID)
+	c, err := s.gitCheckout(checkoutID)
 	if err != nil {
-		return err
-	}
-	lock := s.workLock(c.Path)
-	if err := lock.Lock(s.ctx); err != nil {
-		return err
-	}
-	defer lock.Unlock()
-	if err = s.validateCheckout(c); err != nil {
 		return err
 	}
 	remotes, err := s.runner().Remotes(s.ctx, c.Path)
@@ -711,20 +703,9 @@ func (s *Service) ConvertRemoteHTTPS(checkoutID, remote string) error {
 		return err
 	}
 	for _, r := range remotes {
-		if r.Name == remote {
-			key := remoteKey(r.URL)
-			if key == "" {
-				return model.Err("REMOTE_INVALID", "只支持转换 GitHub SSH 地址")
-			}
-			if r.URL != r.PushURL {
-				return model.Err("REMOTE_INVALID", "remote 存在独立 push URL，请在外部工具中分别调整")
-			}
-			if _, err = s.runner().Run(s.ctx, c.Path, nil, nil, "remote", "set-url", remote, "https://github.com/"+key+".git"); err != nil {
-				return err
-			}
-			_, err = s.importPath(s.ctx, c.Path)
-			return err
+		if r.Name == remote && (strings.HasPrefix(r.URL, "git@github.com:") || strings.HasPrefix(r.URL, "ssh://git@github.com/")) {
+			return s.ChangeRemote(checkoutID, "edit", remote, r.URL, r.URL)
 		}
 	}
-	return model.Err("REMOTE_INVALID", "远程仓库不存在")
+	return model.Err("REMOTE_INVALID", "只支持转换 GitHub SSH 地址")
 }

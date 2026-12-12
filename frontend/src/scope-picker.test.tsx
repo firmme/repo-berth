@@ -51,23 +51,17 @@ it("shows distinct scope icons and account avatars and supports keyboard selecti
       onChange={change}
     />,
   );
-  const trigger = screen.getByRole("button", { name: "按账号或分组筛选" });
-  await user.click(trigger);
+  const all = screen.getByRole("radio", { name: "全部仓库", checked: true });
+  const plain = screen.getByRole("radio", { name: "普通目录" });
+  expect(plain.querySelector("svg")).toBeTruthy();
   expect(
-    screen
-      .getByRole("menuitemradio", { name: "普通目录" })
-      .querySelector("svg"),
+    screen.getByRole("radio", { name: "work" }).querySelector("img"),
   ).toBeTruthy();
-  expect(
-    screen.getByRole("menuitemradio", { name: /work/ }).querySelector("img"),
-  ).toBeTruthy();
-  await user.click(screen.getByRole("menuitemradio", { name: "普通目录" }));
+  await user.click(plain);
   expect(change).toHaveBeenCalledWith("plain");
-  expect(screen.queryByRole("menu")).toBeNull();
-  trigger.focus();
-  await user.keyboard("{ArrowDown}");
-  await screen.findByRole("menu");
-  await user.keyboard("{End}{Enter}");
+  all.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(change).toHaveBeenLastCalledWith("local");
+  await user.keyboard("{End}");
   expect(change).toHaveBeenLastCalledWith("account:work");
 });
-

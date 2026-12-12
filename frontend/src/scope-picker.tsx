@@ -1,7 +1,4 @@
-import { useEffect, useRef, useState } from "react";
 import {
-  ChevronDown,
-  Check,
   Folders,
   FolderGit2,
   FolderOpen,
@@ -21,9 +18,6 @@ export function ScopePicker({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const items = [
     { id: "all", label: "全部仓库", icon: <Folders size={16} /> },
     { id: "local", label: "本地 Git 仓库", icon: <FolderGit2 size={16} /> },
@@ -38,93 +32,39 @@ export function ScopePicker({
     })),
   ];
   const selected = items.find((i) => i.id === value) || items[0];
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: PointerEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
-  }, [open]);
   return (
     <div
       className="scope-picker"
-      ref={root}
+      role="radiogroup"
+      aria-label="仓库类型与账号"
       onKeyDown={(e) => {
-        const options = Array.from(
-          root.current?.querySelectorAll<HTMLButtonElement>(
-            '[role="menuitemradio"]',
-          ) || [],
-        );
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          setOpen(false);
-          trigger.current?.focus();
-        } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
-          e.preventDefault();
-          if (!open) {
-            setOpen(true);
-            requestAnimationFrame(() =>
-              root.current
-                ?.querySelector<HTMLButtonElement>('[role="menuitemradio"]')
-                ?.focus(),
-            );
-            return;
-          }
-          const i = options.indexOf(
-            document.activeElement as HTMLButtonElement,
-          );
-          const n =
-            e.key === "Home"
-              ? 0
-              : e.key === "End"
-                ? options.length - 1
-                : e.key === "ArrowDown"
-                  ? (i + 1) % options.length
-                  : (i - 1 + options.length) % options.length;
-          options[n]?.focus();
-        }
+        const index = items.indexOf(selected);
+        const next = {
+          ArrowRight: (index + 1) % items.length,
+          ArrowLeft: (index + items.length - 1) % items.length,
+          Home: 0,
+          End: items.length - 1,
+        }[e.key];
+        if (next === undefined) return;
+        e.preventDefault();
+        e.currentTarget.querySelectorAll("button")[next]?.focus();
+        onChange(items[next].id);
       }}
     >
-      <button
-        ref={trigger}
-        type="button"
-        className="scope-picker-trigger"
-        aria-label="按账号或分组筛选"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        {selected.icon}
-        <span>{selected.label}</span>
-        <ChevronDown size={14} />
-      </button>
-      {open && (
-        <div
-          className="scope-picker-options"
-          role="menu"
-          aria-label="仓库类型与账号"
+      {items.map((item) => (
+        <button
+          type="button"
+          key={item.id}
+          role="radio"
+          aria-label={item.label}
+          title={item.label}
+          aria-checked={selected === item}
+          tabIndex={selected === item ? 0 : -1}
+          onClick={() => onChange(item.id)}
         >
-          {items.map((i) => (
-            <button
-              type="button"
-              key={i.id}
-              role="menuitemradio"
-              aria-checked={value === i.id}
-              onClick={() => {
-                onChange(i.id);
-                setOpen(false);
-                trigger.current?.focus();
-              }}
-            >
-              {i.icon}
-              <span>{i.label}</span>
-              {value === i.id && <Check size={14} />}
-            </button>
-          ))}
-        </div>
-      )}
+          {item.icon}
+        </button>
+      ))}
     </div>
   );
 }

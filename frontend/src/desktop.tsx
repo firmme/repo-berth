@@ -113,6 +113,7 @@ import {
   type FileTreeNode,
 } from "./file-tree";
 export { DiffViewer } from "./diff-view";
+import { RemoteSettings } from "./remote-settings";
 import { ScopePicker } from "./scope-picker";
 import { AccountsView, SettingsView } from "./settings";
 import { Worktree } from "./worktree";
@@ -216,8 +217,8 @@ export default function Desktop() {
   });
   const rows = useMemo(() => rowsFromState(st), [st]);
   const selected =
-    rows.find((r) => r.id === ui.selected) ||
-    rows.find((r) => r.checkouts.some((c) => c.id === copyID));
+    rows.find((r) => r.checkouts.some((c) => c.id === copyID)) ||
+    rows.find((r) => r.id === ui.selected);
   const checkout =
     selected?.checkouts.find((c) => c.id === copyID) || selected?.checkouts[0];
   const canLeaveWorktree = useRef(() => true);
@@ -270,18 +271,23 @@ export default function Desktop() {
     staleTime: 60000,
   });
   const remotes = status.data?.remotes || checkout?.remotes || [];
-  const requestedRemote = remoteChoices[checkout?.id || ""] || "origin";
+  const requestedRemote = remoteChoices[checkout?.id || ""] ?? "origin";
   const remote = remotes.some((r) => r.name === requestedRemote)
     ? requestedRemote
     : "";
   const tracking = status.data?.tracking?.find((t) => t.remote === remote);
-  const githubPath = githubRepositoryPath(
-    remotes.find((r) => r.name === remote)?.url || "",
-  );
+  const selectedRemote = remotes.find((r) => r.name === remote);
+  const githubPath = githubRepositoryPath(selectedRemote?.url || "");
   const upstreamRemote = status.data?.upstream?.split("/")[0] || "";
   const matchingUpstream = !!remote && upstreamRemote === remote;
-  const ahead = tracking?.ahead ?? (matchingUpstream ? status.data?.ahead ?? 0 : 0);
-  const behind = tracking?.behind ?? (matchingUpstream ? status.data?.behind ?? 0 : 0);
+  // Git keeps the old tracking refs when a remote changes destination.
+  const [pendingFetch, setPendingFetch] = useState<Record<string, string>>({});
+  const remoteKey = JSON.stringify([checkout?.id, remote]);
+  const needsFetch = remoteKey in pendingFetch && !st.tasks.some(
+    t => t.id === pendingFetch[remoteKey] && t.state === "succeeded",
+  );
+  const ahead = needsFetch ? 0 : tracking?.ahead ?? (matchingUpstream ? status.data?.ahead ?? 0 : 0);
+  const behind = needsFetch ? 0 : tracking?.behind ?? (matchingUpstream ? status.data?.behind ?? 0 : 0);
   const lastFetch =
     st.tasks.find(
       (t) =>
@@ -330,7 +336,7 @@ export default function Desktop() {
   );
   const remoteCheckQuery = {
     queryKey: [
-      "remote-update", checkout?.id, remote, status.data?.branch, tracking?.branch,
+      "remote-update", checkout?.id, remote, selectedRemote?.url, status.data?.branch, tracking?.branch,
       account?.id, account?.status, lastNetworkTask?.id,
     ],
     queryFn: async (): Promise<RemoteCheck | null> =>
@@ -394,7 +400,7 @@ export default function Desktop() {
   useEffect(() => {
     if (!loading) checkRemoteUpdateRef.current();
   }, [
-    loading, checkout?.id, remote, busy, lastNetworkTask?.id, verifying,
+    loading, checkout?.id, remote, selectedRemote?.url, busy, lastNetworkTask?.id, verifying,
     status.data?.branch, tracking?.branch, account?.id, account?.status,
   ]);
   const toastTask = tasks.find((t) => t.id === ui.toastTaskId);
@@ -587,7 +593,12 @@ export default function Desktop() {
     if (!checkout || networkDisabled) return;
     setNetworkRequest({ checkoutId: checkout.id, operation });
     try {
-      await execute(() => api("GitNetwork", checkout.id, remote, operation));
+      await execute(async () => {
+        const task = await api("GitNetwork", checkout.id, remote, operation);
+        if (needsFetch && operation === "fetch") {
+          setPendingFetch(v => ({ ...v, [remoteKey]: task }));
+        }
+      });
     } finally {
       setNetworkRequest(undefined);
     }
@@ -610,22 +621,24 @@ export default function Desktop() {
   );
   const action =
     behind && !ahead ? "pull" : ahead && !behind ? "push" : "fetch";
+  const canSetupRemote = !!checkout && !checkout.plainDirectory && !remote && !busy && !verifying;
   const networkTitle = !checkout
     ? "远端操作"
     : checkout.plainDirectory
       ? "普通目录"
       : remote
         ? taskNames[action] + " " + remote
-        : remotes.length ? "请选择远端" : "未配置远端";
+        : remotes.length ? "请选择远端" : "关联远程仓库";
   let networkStatus = networkActivity;
   if (!networkStatus) {
     if (status.isError && checkout && !checkout.plainDirectory) networkStatus = "状态读取失败";
     else if (!checkout) networkStatus = "请先选择本地仓库";
     else if (checkout.plainDirectory) networkStatus = "仅本地文件";
     else if (status.data?.detached) networkStatus = "已分离 HEAD";
-    else if (!remote) networkStatus = remotes.length ? "在远端菜单中选择" : "在仓库设置中配置";
+    else if (!remote) networkStatus = remotes.length ? "在远端菜单中选择" : "选择仓库或粘贴地址";
     else if (account?.status === "auth_required") networkStatus = "需要重新授权";
     else if (!account) networkStatus = "请选择访问账号";
+    else if (needsFetch) networkStatus = "地址已变更，请先 Fetch";
     else if (remoteHasUpdates) networkStatus = "远端有新提交";
     else if (remoteCheck.isError) networkStatus = "远端更新检查失败";
     else if (statusUpdated || lastFetch) {
@@ -876,7 +889,8 @@ export default function Desktop() {
         if (child.nativeAction) commands[child.nativeAction] = child.action;
     }
   nativeCommands.current = commands;
-  const filtered = filterRows(rows, ui.scope, repositorySearch, "", "all", st);
+  const scope = ui.scope.startsWith("account:") && !st.accounts.some(a => a.id === ui.scope.slice(8)) ? "all" : ui.scope;
+  const filtered = filterRows(rows, scope, repositorySearch, "", "all", st);
   const popupButton = (
     name: Popup,
     label: ReactNode,
@@ -1116,9 +1130,18 @@ export default function Desktop() {
           {popup === "branches" && branchPopup}
         </div>
         <div className="toolbar-unit network-unit" data-desktop-popup>
-          <button disabled={networkDisabled} onClick={() => network(action)}>
+          <button
+            disabled={networkDisabled && !canSetupRemote}
+            onClick={() => {
+              if (remote) network(action);
+              else if (remotes.length) setPopup("network");
+              else show("repository");
+            }}
+          >
             {networkActivity ? (
               <RefreshCw size={20} className="network-spinner" aria-hidden="true" />
+            ) : canSetupRemote ? (
+              <Plus size={20} />
             ) : action === "pull" ? (
               <ArrowDown size={20} />
             ) : action === "push" ? (
@@ -1156,9 +1179,7 @@ export default function Desktop() {
               {(remotes.length > 1 || (!remote && remotes.length > 0)) && (
                 <Field label="远端">{remoteSelect}</Field>
               )}
-              {!remote && !remotes.length && (
-                <button onClick={() => show("repository")}>仓库设置</button>
-              )}
+              <button onClick={() => show("repository")}>管理远端…</button>
               {account?.status === "auth_required" && (
                 <button onClick={() => show("accounts")}>管理账号授权</button>
               )}
@@ -1254,7 +1275,7 @@ export default function Desktop() {
             </label>
             <ScopePicker
               state={st}
-              value={ui.scope}
+              value={scope}
               onChange={(scope) => ui.set({ scope })}
             />
           </div>
@@ -1267,8 +1288,8 @@ export default function Desktop() {
                       key={c.id}
                       className={`repository-row ${checkout?.id === c.id ? "selected" : ""}`}
                       onClick={() => {
-                        const requested = ui.scope.startsWith("account:")
-                          ? ui.scope.slice(8)
+                        const requested = scope.startsWith("account:")
+                          ? scope.slice(8)
                           : "";
                         const b = st.bindings.find(
                           (b) =>
@@ -1625,7 +1646,7 @@ export default function Desktop() {
             execute={execute}
             initial={cloneRequest}
             preferredAccountID={
-              ui.scope.startsWith("account:") ? ui.scope.slice(8) : account?.id
+              scope.startsWith("account:") ? scope.slice(8) : account?.id
             }
             onDone={() => {
               closePanel();
@@ -1638,7 +1659,7 @@ export default function Desktop() {
           <CloneURLForm
             key={cloneRequest?.destination || "new"}
             st={st} execute={execute} initial={cloneRequest}
-            preferredAccountID={ui.scope.startsWith("account:") ? ui.scope.slice(8) : account?.id}
+            preferredAccountID={scope.startsWith("account:") ? scope.slice(8) : account?.id}
             onDone={closePanel}
           />
         </Modal>
@@ -1658,10 +1679,10 @@ export default function Desktop() {
       {panel === "repository" && checkout && (
         <Modal title="仓库设置" onClose={closePanel}>
           <div className="desktop-repo-options">
-            <p className="path-text">{checkout.path}</p>
             <Field label="本地副本">
               <select
                 value={checkout.id}
+                disabled={pendingOperations > 0}
                 onChange={(e) => { if (canLeaveWorktree.current()) setCopyID(e.target.value); }}
               >
                 {selected?.checkouts.map((c) => (
@@ -1673,6 +1694,35 @@ export default function Desktop() {
             </Field>
             {!checkout.plainDirectory && (
               <>
+                <RemoteSettings
+                  key={JSON.stringify([checkout.id, remote, remotes.length === 0])}
+                  remotes={remotes}
+                  selected={selectedRemote}
+                  repositories={st.repositories}
+                  selector={remoteSelect}
+                  disabled={busy || verifying}
+                  save={async (mode, name, expected, address) => {
+                    setCopyID(checkout.id);
+                    setPendingOperations(n => n + 1);
+                    try {
+                      await api("ChangeRemote", checkout.id, mode, name, expected, address);
+                      if (mode === "edit") {
+                        setPendingFetch(v => ({ ...v, [remoteKey]: "" }));
+                      }
+                      setRemoteChoices(v => ({ ...v, [checkout.id]: mode === "remove" ? "" : name }));
+                    } finally {
+                      try {
+                        await Promise.all([
+                          client.invalidateQueries({ queryKey: ["state"] }),
+                          client.invalidateQueries({ queryKey: ["git", "status", checkout.id] }),
+                          client.invalidateQueries({ queryKey: ["git", "branches", checkout.id] }),
+                        ]);
+                      } finally {
+                        setPendingOperations(n => n - 1);
+                      }
+                    }
+                  }}
+                />
                 <h3>提交信息</h3>
                 <CheckoutIdentity
                   key={checkout.id}
@@ -1681,15 +1731,9 @@ export default function Desktop() {
                 />
               </>
             )}
-            {!checkout.plainDirectory && (
+            {!checkout.plainDirectory && remote && (
               <>
-                <Field label="remote">{remoteSelect}</Field>
                 <p>
-                  远程仓库：
-                  {githubRepositoryPath(
-                    remotes.find((r) => r.name === remote)?.url || "",
-                  ) || "无法识别"}
-                  <br />
                   访问账号：{account?.login || "未绑定"}（{accessSource}）
                   <br />
                   提交身份：

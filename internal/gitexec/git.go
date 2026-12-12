@@ -385,8 +385,15 @@ func (r Runner) RemoteHead(ctx context.Context, path, remote string, auth *Auth)
 	if url == "" {
 		return RemoteHead{}, model.Err("REMOTE_INVALID", "请先选择远程仓库")
 	}
-	if _, err = GitHubTarget(url); err != nil {
+	target, err := GitHubTarget(url)
+	if err != nil {
 		return RemoteHead{}, err
+	}
+	if auth != nil {
+		bound, e := GitHubTarget(auth.URL)
+		if e != nil || target != bound {
+			return RemoteHead{}, model.Err("REMOTE_CHANGED", "远程地址已变化，请重新确认访问账号")
+		}
 	}
 	branch, ref, err := r.networkTarget(ctx, path, remote)
 	if err != nil {

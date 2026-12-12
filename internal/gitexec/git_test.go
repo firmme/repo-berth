@@ -555,3 +555,12 @@ func TestHistoryIncludesTagsAndMergeMetadata(t *testing.T) {
 		t.Fatalf("missing merge or tag metadata: %+v", history)
 	}
 }
+
+func TestRemoteHeadRejectsChangedCredentialTarget(t *testing.T) {
+	path := initRepo(t)
+	testGit(t, path, "remote", "add", "origin", "https://github.com/org/new.git")
+	_, err := (Runner{}).RemoteHead(context.Background(), path, "origin", &Auth{URL: "https://github.com/org/old.git", Login: "user", Token: "test"})
+	if err == nil || !strings.Contains(err.Error(), "REMOTE_CHANGED") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}

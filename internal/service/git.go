@@ -52,7 +52,7 @@ func (s *Service) CheckRemoteUpdate(id, remote string) (RemoteCheck, error) {
 			if account, err := s.account(binding.AccountID); err == nil {
 				if token, err := s.vault.Get(account.CredentialRef); err == nil {
 					if helper, err := os.Executable(); err == nil {
-						auth = &gitexec.Auth{Login: account.Login, Token: token, Helper: helper}
+						auth = &gitexec.Auth{URL: binding.RemoteURL, Login: account.Login, Token: token, Helper: helper}
 					}
 				}
 			}
