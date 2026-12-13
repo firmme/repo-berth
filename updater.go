@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -64,9 +65,7 @@ const updaterWindowCSS = `
 }
 `
 
-// The updater opens a separate top-level window. Keep it above the main window
-// and present it as a modal so a stray click on the workbench cannot hide the
-// update prompt.
+// Keep the update prompt visible even when the workbench gets focus.
 func builtinUpdateWindowOptions() updater.WindowOptions {
 	return updater.WindowOptions{Title: "检查更新", AlwaysOnTop: true}
 }
@@ -106,10 +105,10 @@ func configureUpdater(app *application.App) bool {
 	return true
 }
 
-// attachUpdateWindowPresentation makes the framework-owned update window behave
-// like a modal prompt. The updater creates that window itself, so identify it
-// as the only non-main window when a check starts, then raise it and attach it
-// to the workbench (Windows/macOS; Linux keeps the always-on-top assertion).
+// attachUpdateWindowPresentation raises the framework-owned update window.
+// On macOS, attaching it as a native sheet prevents AppKit from terminating
+// the old process while the restart helper waits for it. Use a separate
+// always-on-top window there, and keep the existing behavior elsewhere.
 func attachUpdateWindowPresentation(app *application.App, mainWindow *application.WebviewWindow) {
 	app.Event.On(updater.EventCheckStarted, func(*application.CustomEvent) {
 		if mainWindow == nil {
@@ -120,7 +119,9 @@ func attachUpdateWindowPresentation(app *application.App, mainWindow *applicatio
 				continue
 			}
 			window.SetAlwaysOnTop(true)
-			mainWindow.AttachModal(window)
+			if runtime.GOOS != "darwin" {
+				mainWindow.AttachModal(window)
+			}
 			window.Focus()
 			return
 		}
