@@ -38,7 +38,79 @@ export const isDesktop = Boolean(
     native.wails?.invoke ||
     native._wails?.environment?.OS,
 );
+import type { Entry, Revision, Change } from "./cloud";
+import type { Plan, Conflict } from "./merge";
+import type { Module } from "./submodules";
 interface Methods {
+  ListSubmodules: (id: string) => Module[];
+  PreviewSubmoduleUpdate: (id: string, paths: string[]) => Module[];
+  UpdateSubmodules: (
+    id: string,
+    items: { path: string; version: string; account: string }[],
+    recursive: boolean,
+  ) => string;
+  OpenSubmodule: (id: string, path: string) => string;
+  CloneWithSubmodules: (
+    source: string,
+    account: string,
+    profile: string,
+    dest: string,
+    direct: boolean,
+    recursive: boolean,
+  ) => string;
+  PreviewMerge: (id: string, source: string) => Plan;
+  StartMerge: (id: string, remote: string, plan: Plan) => string;
+  MergeStatus: (id: string) => {
+    operation: string;
+    files: string[];
+    staged: string[];
+    version: string;
+  };
+  ReadConflict: (id: string, file: string) => Conflict;
+  ResolveConflict: (
+    id: string,
+    file: string,
+    version: string,
+    action: string,
+    content: string,
+  ) => void;
+  FinishMerge: (
+    id: string,
+    remote: string,
+    version: string,
+    message: string,
+    abort: boolean,
+  ) => void;
+  CloudBranches: (
+    id: string,
+    a: string,
+  ) => {
+    default_branch: string;
+    branches: { name: string; commit: { sha: string } }[];
+  };
+  CloudTree: (
+    id: string,
+    a: string,
+    sha: string,
+    root: boolean,
+  ) => { tree: Entry[]; truncated: boolean };
+  CloudFile: (
+    id: string,
+    a: string,
+    sha: string,
+  ) => { kind: string; data: string };
+  CloudHistory: (
+    id: string,
+    a: string,
+    sha: string,
+    page: number,
+  ) => Revision[];
+  CloudCommitDetail: (
+    id: string,
+    a: string,
+    sha: string,
+    page: number,
+  ) => { files: Change[]; stats: { additions: number; deletions: number } };
   Snapshot: () => State;
   SaveSettings: (settings: Settings) => void;
   GitVersion: () => string;
@@ -48,9 +120,17 @@ interface Methods {
     reauthorizeID: string,
   ) => Authorization;
   AccountEmails: (id: string) => Email[];
-  ConnectToken: (token: string, sessionOnly: boolean, replaceID: string) => string;
+  ConnectToken: (
+    token: string,
+    sessionOnly: boolean,
+    replaceID: string,
+  ) => string;
   GitHubCLIAccounts: () => { login: string; active: boolean; state: string }[];
-  ConnectGitHubCLI: (login: string, replaceID: string, browserLogin: boolean) => string;
+  ConnectGitHubCLI: (
+    login: string,
+    replaceID: string,
+    browserLogin: boolean,
+  ) => string;
   RecoverAuthorization: (taskID: string, sessionOnly: boolean) => string;
   RetryCredentialCleanup: () => string;
   OpenGitHubPage: (kind: string) => void;
@@ -94,7 +174,13 @@ interface Methods {
   MarkVisited: (id: string) => void;
   SaveGroup: (group: Group) => string;
   DeleteGroup: (id: string) => void;
-  ChangeRemote: (id: string, operation: "add" | "edit" | "remove", name: string, expected: string, address: string) => void;
+  ChangeRemote: (
+    id: string,
+    operation: "add" | "edit" | "remove",
+    name: string,
+    expected: string,
+    address: string,
+  ) => void;
   ConvertRemoteHTTPS: (id: string, remote: string) => void;
   OpenCheckout: (id: string, kind: string) => void;
   OpenRepository: (id: string) => void;
@@ -107,7 +193,11 @@ interface Methods {
   GitHistory: (id: string) => Commit[];
   GitCommitDiff: (id: string, hash: string) => string;
   GitCommitDiffFiltered: (id: string, hash: string) => string;
-  GitCommitFileInfo: (id: string, hash: string, file: string) => WorkingFileInfo;
+  GitCommitFileInfo: (
+    id: string,
+    hash: string,
+    file: string,
+  ) => WorkingFileInfo;
   GitCommitFilePreview: (
     id: string,
     hash: string,
@@ -124,10 +214,22 @@ interface Methods {
   StageFile: (id: string, file: string, stage: boolean) => void;
   StageFiles: (id: string, files: string[], stage: boolean) => void;
   PreviewGitRecovery: (id: string, request: RecoveryRequest) => RecoveryPlan;
-  ApplyGitRecovery: (id: string, request: RecoveryRequest, fingerprint: string) => void;
+  ApplyGitRecovery: (
+    id: string,
+    request: RecoveryRequest,
+    fingerprint: string,
+  ) => void;
   GitFileContent: (id: string, file: string) => string;
-  ReadWorkingDocument: (id: string, file: string) => { content: string; version: string };
-  SaveWorkingDocument: (id: string, file: string, content: string, version: string) => string;
+  ReadWorkingDocument: (
+    id: string,
+    file: string,
+  ) => { content: string; version: string };
+  SaveWorkingDocument: (
+    id: string,
+    file: string,
+    content: string,
+    version: string,
+  ) => string;
   CreateWorkingFile: (id: string, file: string) => void;
   CreateWorkingDirectory: (id: string, path: string) => void;
   RenameWorkingPath: (id: string, path: string, name: string) => void;

@@ -1,3 +1,4 @@
+import { CloneModules } from "./submodules";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -40,6 +41,7 @@ export function CloneForm({
   const accounts = st.accounts.filter((a) =>
     st.access.some((x) => x.accountId === a.id && x.repositoryId === r.id),
   );
+  const [modules, setModules] = useState(0);
   const destination = initial?.destination || "";
   const separator = Math.max(
     destination.lastIndexOf("/"),
@@ -72,13 +74,24 @@ export function CloneForm({
         void execute(async () => {
           setBusy(true);
           try {
-            await api(
-              "CloneRepository",
-              r.id,
-              accountID,
-              profile?.id || "",
-              `${parent.replace(/[\\/]$/, "")}/${folder}`,
-            );
+            if (modules)
+              await api(
+                "CloneWithSubmodules",
+                r.id,
+                accountID,
+                profile?.id || "",
+                `${parent.replace(/[\\/]$/, "")}/${folder}`,
+                false,
+                modules === 2,
+              );
+            else
+              await api(
+                "CloneRepository",
+                r.id,
+                accountID,
+                profile?.id || "",
+                `${parent.replace(/[\\/]$/, "")}/${folder}`,
+              );
             onDone();
           } finally {
             setBusy(false);
@@ -118,6 +131,7 @@ export function CloneForm({
         </select>
       </Field>
       {account && <p className="subtle-note">提交信息：{profile ? `${profile.name} <${profile.email}>` : "请先在账号与身份中设置"}</p>}
+      <CloneModules value={modules} change={setModules}/>
       <DirectoryField label="克隆父目录" value={parent} onChange={setParent} />
       <Field label="新建目录名称">
         <input
@@ -149,6 +163,7 @@ export function CloneURLForm({
   initial?: Task["cloneRequest"];
   preferredAccountID?: string;
 }) {
+  const [modules, setModules] = useState(0);
   const destination = initial?.destination || "";
   const separator = Math.max(destination.lastIndexOf("/"), destination.lastIndexOf("\\"));
   const [url, setURL] = useState(initial?.url || "");
@@ -163,7 +178,24 @@ export function CloneURLForm({
     void execute(async () => {
       setBusy(true);
       try {
-        await api("CloneFromURL", url.trim(), accountID, profile?.id || "", `${parent.replace(/[\\/]$/, "")}/${folder.trim()}`);
+        if (modules)
+          await api(
+            "CloneWithSubmodules",
+            url.trim(),
+            accountID,
+            profile?.id || "",
+            `${parent.replace(/[\\/]$/, "")}/${folder.trim()}`,
+            true,
+            modules === 2,
+          );
+        else
+          await api(
+            "CloneFromURL",
+            url.trim(),
+            accountID,
+            profile?.id || "",
+            `${parent.replace(/[\\/]$/, "")}/${folder.trim()}`,
+          );
         onDone();
       } finally { setBusy(false); }
     });
@@ -181,7 +213,8 @@ export function CloneURLForm({
       {st.accounts.map((a) => <option key={a.id} value={a.id}>{a.login}</option>)}
     </select></Field>
     {accountID && <p className="subtle-note">提交信息：{profile ? `${profile.name} <${profile.email}>` : "请先在账号与身份中设置"}</p>}
-    <DirectoryField label="克隆父目录" value={parent} onChange={setParent} />
+    <CloneModules value={modules} change={setModules}/>
+      <DirectoryField label="克隆父目录" value={parent} onChange={setParent} />
     <Field label="新建目录名称"><input required pattern="[^/\\]+" value={folder} onChange={(e) => setFolder(e.target.value)} /></Field>
     <div className="form-actions"><button className="primary" disabled={busy || !validURL || (!!accountID && !profile) || !parent || !folder.trim()}>克隆仓库</button></div>
   </form>;

@@ -1,0 +1,237 @@
+.desktop-shell .rb-tool {
+  align-self: center;
+  color: #fff;
+  background: #303942;
+  border: 1px solid #59636e;
+  margin: 0 10px;
+  white-space: nowrap;
+}
+.rb-page,
+.rb-columns main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  background: var(--canvas);
+  color: var(--text);
+  overflow: hidden;
+}
+.rb-page p,
+.rb-page h4 {
+  margin: 10px 14px;
+  overflow-wrap: anywhere;
+}
+.rb-page [role="alert"],
+.desktop-shell .rb-conflicts {
+  color: var(--negative);
+}
+.rb-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--pane);
+}
+.rb-bar strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 55%;
+}
+.desktop-shell .rb-bar :is(button, select, input:not([type="checkbox"])) {
+  height: 29px;
+  max-width: 100%;
+}
+.desktop-shell .rb-bar select {
+  max-width: min(48vw, 620px);
+}
+.rb-bar input:not([type="checkbox"]) {
+  flex: 1;
+}
+.rb-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rb-bar label input {
+  width: 15px;
+  height: 15px;
+}
+.rb-page button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--row-selected);
+  font-weight: 600;
+}
+.rb-columns {
+  display: grid;
+  grid-template-columns: clamp(200px, 23vw, 320px) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+.rb-columns aside {
+  border-right: 1px solid var(--rule);
+  background: var(--pane);
+  overflow: auto;
+  padding: 6px;
+}
+.rb-columns aside > input {
+  width: 100%;
+  margin: 0 0 6px;
+}
+.desktop-shell .rb-columns aside > button {
+  background: transparent;
+  border: 0;
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  height: auto;
+  padding: 7px 10px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.rb-columns aside svg {
+  flex: none;
+  color: var(--muted);
+}
+.desktop-shell .rb-columns aside > button:hover {
+  background: var(--row-hover);
+}
+.desktop-shell .rb-columns aside > button[aria-pressed="true"] {
+  background: var(--row-selected);
+}
+.desktop-shell .rb-columns aside > .rb-revision {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px;
+  border-bottom: 1px solid var(--rule);
+}
+.rb-revision small {
+  color: var(--muted);
+}
+.rb-scroll,
+.rb-columns main {
+  overflow: auto;
+}
+.rb-scroll {
+  flex: 1;
+  min-height: 0;
+}
+.rb-scroll article {
+  padding: 10px 24px;
+  max-width: 900px;
+  overflow-wrap: anywhere;
+}
+.rb-scroll article pre,
+.rb-list {
+  overflow: auto;
+  background: var(--pane);
+  padding: 10px;
+  max-height: 32vh;
+}
+.rb-scroll img {
+  display: block;
+  max-width: 100%;
+  margin: auto;
+}
+.rb-source,
+.rb-sides pre,
+.desktop-shell .rb-result {
+  font:
+    13px/20px Consolas,
+    Menlo,
+    monospace;
+  tab-size: 4;
+  margin: 0;
+  padding: 12px;
+  user-select: text;
+}
+.rb-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 110px;
+  flex: 1;
+}
+.rb-sides section {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--rule);
+}
+.rb-sides b {
+  padding: 6px 12px;
+  background: var(--row-selected);
+}
+.rb-sides pre {
+  overflow: auto;
+  flex: 1;
+}
+.rb-page details {
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.desktop-shell .rb-result {
+  flex: 1;
+  min-height: 130px;
+  resize: none;
+  width: 100%;
+}
+.desktop-shell dialog:has(.rb-wide) {
+  width: min(1220px, 96vw);
+}
+.desktop-shell .modal-body:has(> .rb-wide) {
+  padding: 0;
+}
+.rb-wide {
+  height: calc(100dvh - 145px);
+}
+.rb-modules {
+  height: min(68vh, 650px);
+}
+.rb-module {
+  border-bottom: 1px solid var(--control);
+  padding: 8px;
+}
+.rb-module .rb-bar {
+  background: transparent;
+  border: none;
+}
+.rb-module p {
+  color: var(--muted);
+  margin: 4px 12px;
+}
+.rb-module b {
+  color: var(--accent);
+}
+.rb-branch {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+.rb-branch .branch-leaf {
+  flex: 1;
+  min-width: 0;
+}
+.desktop-shell .branch-choices .rb-merge-link {
+  flex: none;
+  width: auto;
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  font-size: 12px;
+}
+.desktop-shell .branch-choices .rb-merge-link:hover {
+  background: var(--row-hover);
+}
+.desktop-shell:has(> .rb-page)
+  .desktop-toolbar
+  :is(.branch-unit, .network-unit, .account-unit) {
+  display: none;
+}
+.desktop-shell .desktop-statusbar > button {
+  white-space: nowrap;
+}

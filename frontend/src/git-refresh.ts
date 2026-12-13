@@ -17,11 +17,15 @@ export function refreshWorkingQueries(client: QueryClient, checkoutId: string, h
 
 export function refreshGitTask(client: QueryClient, task: Task) {
   switch (task.kind) {
+    case "fetch-merge":
     case "fetch":
     case "push":
     case "share":
       return refreshCheckoutQueries(client, task.target, branchQueries);
+    case "submodules":
+      return client.invalidateQueries({ queryKey: ["git"] });
     case "branch":
+    case "merge":
     case "pull":
     case "commit":
       return refreshWorkingQueries(client, task.target, true);

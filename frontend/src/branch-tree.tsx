@@ -63,6 +63,7 @@ export function BranchTreeView({
   collapsed,
   setCollapsed,
   onSwitch,
+  onMerge,
   busy,
 }: {
   branches: Branch[];
@@ -70,6 +71,7 @@ export function BranchTreeView({
   search: string;
   collapsed: Set<string>;
   setCollapsed: (value: (old: Set<string>) => Set<string>) => void;
+  onMerge?: (branch: Branch) => void;
   onSwitch: (name: string) => void;
   busy: boolean;
 }) {
@@ -87,19 +89,36 @@ export function BranchTreeView({
       if (node.branch) {
         const branch = node.branch;
         return [
-          <button
-            type="button"
-            key={`leaf:${key}`}
-            className={`branch-leaf${branch.current ? " current" : ""}`}
-            style={{ paddingLeft: 12 + depth * 15 }}
-            title={branch.name}
-            disabled={busy || branch.current}
-            onClick={() => onSwitch(branch.name)}
-          >
-            <GitBranch size={13} />
-            <span>{node.name}</span>
-            {branch.current && <Check size={13} />}
-          </button>,
+          <div className="rb-branch" key={`leaf:${key}`}>
+            <button
+              type="button"
+              className={`branch-leaf${branch.current ? " current" : ""}`}
+              style={{ paddingLeft: 12 + depth * 15 }}
+              title={branch.name}
+              disabled={busy || branch.current}
+              onClick={() => onSwitch(branch.name)}
+              onContextMenu={(e) => {
+                if (onMerge && !busy && !branch.current) {
+                  e.preventDefault();
+                  onMerge(branch);
+                }
+              }}
+            >
+              <GitBranch size={13} />
+              <span>{node.name}</span>
+              {branch.current && <Check size={13} />}
+            </button>
+            {onMerge && !branch.current && (
+              <button
+                className="rb-merge-link"
+                title={"合并 " + branch.name + " 到当前分支"}
+                disabled={busy}
+                onClick={() => onMerge(branch)}
+              >
+                合并…
+              </button>
+            )}
+          </div>,
         ];
       }
       const expanded = !!search || !collapsed.has(key);
@@ -119,11 +138,7 @@ export function BranchTreeView({
             })
           }
         >
-          {expanded ? (
-            <ChevronDown size={13} />
-          ) : (
-            <ChevronRight size={13} />
-          )}
+          {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
           {expanded ? <FolderOpen size={13} /> : <Folder size={13} />}
           <span>{node.name}</span>
         </button>,

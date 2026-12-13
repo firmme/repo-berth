@@ -35,6 +35,11 @@ func workingFilePath(root *os.Root, file string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if info.IsDir() && current != rel {
+			if _, e := root.Lstat(filepath.Join(current, ".git")); e == nil || !os.IsNotExist(e) {
+				return "", model.Err("SUBMODULE", "请进入子仓库后操作")
+			}
+		}
 		if info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 			return "", model.Err("UNSAFE_PATH", "工作区文件操作不支持符号链接或重解析路径")
 		}
@@ -333,6 +338,9 @@ func (s *Service) UntrackFile(id, file string, recursive bool) error {
 	if err := s.validateCheckout(c); err != nil {
 		return err
 	}
+	if err := s.runner().RequireIdle(s.ctx, c.Path); err != nil {
+		return err
+	}
 	args := []string{"rm", "--cached"}
 	if recursive {
 		args = append(args, "-r")
@@ -356,6 +364,9 @@ func (s *Service) ForceTrackFile(id, file string) error {
 	}
 	defer lock.Unlock()
 	if err := s.validateCheckout(c); err != nil {
+		return err
+	}
+	if err := s.runner().RequireIdle(s.ctx, c.Path); err != nil {
 		return err
 	}
 	return s.stageWithLineEndingNotice(c, []string{file}, func() error {

@@ -39,14 +39,16 @@ type FileStatus struct {
 	WorktreeDeletions int    `json:"worktreeDeletions"`
 }
 type Status struct {
-	Branch   string           `json:"branch"`
-	Upstream string           `json:"upstream"`
-	Ahead    int              `json:"ahead"`
-	Behind   int              `json:"behind"`
-	Files    []FileStatus     `json:"files"`
-	Remotes  []Remote         `json:"remotes"`
-	Tracking []RemoteTracking `json:"tracking"`
-	Detached bool             `json:"detached"`
+	Submodules []string         `json:"submodules,omitempty"`
+	Operation  string           `json:"operation"`
+	Branch     string           `json:"branch"`
+	Upstream   string           `json:"upstream"`
+	Ahead      int              `json:"ahead"`
+	Behind     int              `json:"behind"`
+	Files      []FileStatus     `json:"files"`
+	Remotes    []Remote         `json:"remotes"`
+	Tracking   []RemoteTracking `json:"tracking"`
+	Detached   bool             `json:"detached"`
 }
 type RemoteTracking struct {
 	Remote string `json:"remote"`
@@ -429,7 +431,21 @@ func (r Runner) Status(ctx context.Context, path string) (Status, error) {
 	if err != nil {
 		return s, err
 	}
+	s.Operation, err = r.Operation(ctx, path)
+	if err != nil {
+		return s, err
+	}
 	s.Files = ParseStatus(out)
+	if _, e := os.Lstat(filepath.Join(path, ".gitmodules")); e == nil {
+		if index, e := r.Run(ctx, path, nil, nil, "ls-files", "--stage", "-z"); e == nil {
+			for _, item := range strings.Split(index, "\x00") {
+				if strings.HasPrefix(item, "160000 ") {
+					_, file, _ := strings.Cut(item, "\t")
+					s.Submodules = append(s.Submodules, file)
+				}
+			}
+		}
+	}
 	if raw, ignored, err := r.lineEndingDiff(ctx, path, false); err == nil {
 		applyNumstat(s.Files, raw, false)
 		s.Files = hideLineEndingChanges(s.Files, ignored, false)
@@ -795,6 +811,13 @@ func (r Runner) Network(ctx context.Context, path, operation, remote string, aut
 	}
 	var args []string
 	switch operation {
+	case "fetch-merge":
+		current, err := r.Run(ctx, path, nil, nil, "symbolic-ref", "-q", "HEAD")
+		if err != nil || !strings.HasPrefix(current, "refs/heads/") {
+			return model.Err("DETACHED_HEAD", "请先切换到本地分支")
+		}
+		branch := strings.TrimPrefix(strings.TrimSpace(current), "refs/heads/")
+		args = []string{"fetch", "--no-tags", remote, "refs/heads/" + branch + ":refs/remotes/" + remote + "/" + branch}
 	case "fetch":
 		args = []string{"fetch", "--progress", remote}
 	case "pull":
@@ -814,7 +837,7 @@ func (r Runner) Network(ctx context.Context, path, operation, remote string, aut
 	default:
 		return model.Err("INVALID_OPERATION", "不支持的网络操作")
 	}
-	_, err = r.Run(ctx, path, &auth, []string{"push.followTags=false", "push.recurseSubmodules=no"}, args...)
+	_, err = r.Run(ctx, path, &auth, []string{"submodule.recurse=false", "fetch.recurseSubmodules=false", "push.followTags=false", "push.recurseSubmodules=no"}, args...)
 	return err
 }
 func (r Runner) Clone(ctx context.Context, url, dest string, auth Auth) error {

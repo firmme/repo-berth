@@ -329,6 +329,19 @@ func (s *Service) BindRepository(binding model.RepositoryBinding) error {
 	})
 }
 func (s *Service) CloneRepository(repoID, accountID, profileID, dest string) (string, error) {
+	return s.cloneSelected(repoID, accountID, profileID, dest, 0)
+}
+func (s *Service) CloneWithSubmodules(source, accountID, profileID, dest string, direct, recursive bool) (string, error) {
+	depth := 1
+	if recursive {
+		depth = 2
+	}
+	if direct {
+		return s.cloneURL(source, accountID, profileID, dest, depth)
+	}
+	return s.cloneSelected(source, accountID, profileID, dest, depth)
+}
+func (s *Service) cloneSelected(repoID, accountID, profileID, dest string, depth int) (string, error) {
 	st, err := s.Snapshot()
 	if err != nil {
 		return "", err
@@ -351,21 +364,24 @@ func (s *Service) CloneRepository(repoID, accountID, profileID, dest string) (st
 	if !allowed {
 		return "", model.Err("PERMISSION", "所选账号没有该仓库的访问记录，请先同步")
 	}
-	return s.cloneRepository(repoID, repo.CloneURL, accountID, profileID, dest, false)
+	return s.cloneRepository(repoID, repo.CloneURL, accountID, profileID, dest, false, depth)
 }
 
 // CloneFromURL accepts an explicit GitHub HTTPS repository address, including
 // repositories that have not been synchronized into the account catalogue.
 func (s *Service) CloneFromURL(raw, accountID, profileID, dest string) (string, error) {
+	return s.cloneURL(raw, accountID, profileID, dest, 0)
+}
+func (s *Service) cloneURL(raw, accountID, profileID, dest string, depth int) (string, error) {
 	key, err := gitexec.GitHubTarget(strings.TrimSpace(raw))
 	if err != nil {
 		return "", err
 	}
 	url := "https://github.com/" + key + ".git"
-	return s.cloneRepository("", url, accountID, profileID, dest, true)
+	return s.cloneRepository("", url, accountID, profileID, dest, true, depth)
 }
 
-func (s *Service) cloneRepository(repoID, cloneURL, accountID, profileID, dest string, direct bool) (string, error) {
+func (s *Service) cloneRepository(repoID, cloneURL, accountID, profileID, dest string, direct bool, depth int) (string, error) {
 	st, err := s.Snapshot()
 	if err != nil {
 		return "", err
@@ -449,10 +465,28 @@ func (s *Service) cloneRepository(repoID, cloneURL, accountID, profileID, dest s
 		if err != nil {
 			return err
 		}
-		if accountID == "" {
-			return nil
+		initModules := func() error {
+			if depth == 0 {
+				return nil
+			}
+			list, e := s.ListSubmodules(id)
+			if e != nil {
+				return e
+			}
+			items := []ModuleSelection{}
+			for _, m := range list {
+				items = append(items, ModuleSelection{m.Path, m.Version, accountID})
+			}
+			if len(items) == 0 {
+				return nil
+			}
+			_, e = s.UpdateSubmodules(id, items, depth == 2)
+			return e
 		}
-		return s.change(func(st *model.State) error {
+		if accountID == "" {
+			return initModules()
+		}
+		err = s.change(func(st *model.State) error {
 			found := false
 			for _, p := range st.Profiles {
 				if p.ID == profileID && p.AccountID == accountID {
@@ -471,6 +505,10 @@ func (s *Service) cloneRepository(repoID, cloneURL, accountID, profileID, dest s
 			st.Bindings = append(st.Bindings, model.RepositoryBinding{ID: id + ":origin", CheckoutID: id, Remote: "origin", AccountID: accountID, ProfileID: profileID, RemoteURL: cloneURL, PushURL: cloneURL})
 			return nil
 		})
+		if err != nil {
+			return err
+		}
+		return initModules()
 	})
 }
 

@@ -126,6 +126,11 @@ func (r Runner) PreviewRecovery(ctx context.Context, root string, req RecoveryRe
 		}
 		indexFiles[name] = true
 	}
+	if op, e := r.Operation(ctx, root); e != nil {
+		return plan, e
+	} else if op != "" {
+		return plan, model.Err("OPERATION_IN_PROGRESS", "请先完成或中止 "+op)
+	}
 	headFiles := map[string]bool{}
 	if head != "" {
 		out, e := r.Run(ctx, root, nil, nil, "ls-tree", "-r", "--name-only", "-z", head)
@@ -190,20 +195,6 @@ func (r Runner) PreviewRecovery(ctx context.Context, root string, req RecoveryRe
 		}
 		if head == "" {
 			return plan, model.Err("NO_COMMITS", "仓库尚无提交，无法回退历史")
-		}
-		// Do not turn reset into an implicit merge/rebase abort.
-		for _, marker := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"} {
-			p, e := r.Run(ctx, root, nil, nil, "rev-parse", "--git-path", marker)
-			if e != nil {
-				return plan, e
-			}
-			p = strings.TrimSpace(p)
-			if !filepath.IsAbs(p) {
-				p = filepath.Join(root, p)
-			}
-			if _, e := os.Stat(p); e == nil {
-				return plan, model.Err("OPERATION_IN_PROGRESS", "请先完成或中止正在进行的合并、rebase 或 cherry-pick")
-			}
 		}
 		target, e := r.Run(ctx, root, nil, nil, "rev-parse", "--verify", req.Target+"^{commit}")
 		if e != nil {

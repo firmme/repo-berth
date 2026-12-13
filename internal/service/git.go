@@ -120,6 +120,9 @@ func (s *Service) StageFile(id, file string, stage bool) error {
 	if err = s.validateCheckout(c); err != nil {
 		return err
 	}
+	if err := s.runner().RequireIdle(s.ctx, c.Path); err != nil {
+		return err
+	}
 	if !stage {
 		return s.runner().Stage(s.ctx, c.Path, file, false)
 	}
@@ -141,6 +144,9 @@ func (s *Service) StageFiles(id string, files []string, stage bool) error {
 	}
 	defer lock.Unlock()
 	if err := s.validateCheckout(c); err != nil {
+		return err
+	}
+	if err := s.runner().RequireIdle(s.ctx, c.Path); err != nil {
 		return err
 	}
 	if !stage {
@@ -182,6 +188,9 @@ func (s *Service) CommitChanges(id, remote, message string) (string, error) {
 		if p != expectedProfile {
 			return model.Err("BINDING_CHANGED", "排队期间仓库身份已变化，请确认访问账号和提交身份后重新操作")
 		}
+		if err := s.runner().RequireIdle(ctx, c.Path); err != nil {
+			return err
+		}
 		return s.runner().Commit(ctx, c.Path, message, p.Name, p.Email)
 	})
 }
@@ -199,6 +208,9 @@ func (s *Service) SwitchBranch(id, name string, create bool) (string, error) {
 		if err = s.validateCheckout(c); err != nil {
 			return err
 		}
+		if err := s.runner().RequireIdle(ctx, c.Path); err != nil {
+			return err
+		}
 		return s.runner().Switch(ctx, c.Path, name, create)
 	})
 }
@@ -207,7 +219,7 @@ func (s *Service) GitNetwork(id, remote, operation string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if operation != "fetch" && operation != "pull" && operation != "push" {
+	if operation != "fetch-merge" && operation != "fetch" && operation != "pull" && operation != "push" {
 		return "", model.Err("INVALID_OPERATION", "不支持的 Git 操作")
 	}
 	expectedBinding, expectedProfile, err := s.binding(id, remote)
@@ -222,6 +234,11 @@ func (s *Service) GitNetwork(id, remote, operation string) (string, error) {
 		defer lock.Unlock()
 		if err = s.validateCheckout(c); err != nil {
 			return err
+		}
+		if operation == "pull" {
+			if err := s.runner().RequireIdle(ctx, c.Path); err != nil {
+				return err
+			}
 		}
 		b, profile, err := s.binding(id, remote)
 		if err != nil {

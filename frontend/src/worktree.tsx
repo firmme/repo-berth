@@ -124,7 +124,7 @@ export function Worktree({
   configure,
   accountSettings,
   openRepository,
-  canLeaveRef,
+  canLeaveRef,showModules,showConflicts,
 }: {
   checkout: Checkout;
   state: State;
@@ -143,6 +143,8 @@ export function Worktree({
   configure: () => void;
   accountSettings: () => void;
   openRepository: () => void;
+  showModules?:()=>void;
+  showConflicts?:()=>void;
   canLeaveRef: RefObject<() => boolean>;
 }) {
   const client = useQueryClient();
@@ -222,6 +224,11 @@ export function Worktree({
   const writeDraft = (title: string, body: string) =>
     useUI.getState().setCommitDraft(c.id, title + (body ? "\n\n" + body : ""));
   const files = status?.files || [];
+  const conflictCount = files.filter((f) =>
+    ["UU", "AA", "DD", "AU", "UA", "DU", "UD"].includes(f.index + f.worktree),
+  ).length;
+  const merging = !!status?.operation || !!conflictCount;
+  const modules = new Set(status?.submodules);
   const allFiles = useQuery({
     queryKey: ["git", "files", c.id],
     queryFn: () => api("GitFiles", c.id),
@@ -627,6 +634,7 @@ export function Worktree({
                   busy ||
                   !!statusError ||
                   !status ||
+                  merging ||
                   stagingPaths.has(item.path)
                 }
                 onChange={() => stage(item)}
@@ -639,12 +647,19 @@ export function Worktree({
             title={item.path}
             className="file-name"
             onClick={() => {
-              if (fileView === "all" && !changed)
-                void activateFile(item);
+              if (modules.has(item.path) && !changed) {
+                showModules?.();
+                return;
+              }
+              if (fileView === "all" && !changed) void activateFile(item);
               else selectFile(item);
             }}
           >
-            <FileText size={13} />
+            {modules.has(item.path) ? (
+              <FolderGit2 size={13} />
+            ) : (
+              <FileText size={13} />
+            )}
             {item.originalPath ? (
               <span
                 className="file-rename"
@@ -950,6 +965,7 @@ export function Worktree({
         </div>
         {tab === "changes" ? (
           <>
+            {(conflictCount>0||status?.operation==="merge")&&<button className="rb-conflicts" onClick={showConflicts}>冲突文件 · {conflictCount}　{conflictCount?"处理冲突":"完成合并"}</button>}
             <div className="file-view-toggle" role="tablist" aria-label="文件视图">
               <button
                 className={fileView === "changes" ? "active" : ""}
@@ -980,7 +996,7 @@ export function Worktree({
                 <input
                   type="checkbox"
                   aria-label="将全部变更加入提交"
-                  disabled={busy || !!statusError || !status || stagingPaths.size > 0 || !files.length}
+                  disabled={merging || busy || !!statusError || !status || stagingPaths.size > 0 || !files.length}
                   checked={
                     !!files.length &&
                     files.every(fullyStaged)
@@ -999,7 +1015,7 @@ export function Worktree({
                     ? `${files.length} 个变更文件`
                     : "正在读取变更…"}
               </span>
-              <button className="tree-toggle-button" title="丢弃全部未提交修改" aria-label="丢弃全部未提交修改" disabled={busy || !!statusError || !status || stagingPaths.size > 0 || editorSaving} onClick={() => setRecovery({ kind: "discard", paths: [], all: true, includeUntracked: false, target: "", mode: "mixed" })}><Undo2 size={13} /></button>
+              <button className="tree-toggle-button" title="丢弃全部未提交修改" aria-label="丢弃全部未提交修改" disabled={merging || busy || !!statusError || !status || stagingPaths.size > 0 || editorSaving} onClick={() => setRecovery({ kind: "discard", paths: [], all: true, includeUntracked: false, target: "", mode: "mixed" })}><Undo2 size={13} /></button>
               <button
                 type="button"
                 className="new-file-button"
@@ -1149,7 +1165,7 @@ export function Worktree({
                   !!submission ||
                   stagingPaths.size > 0 ||
                   verifying ||
-                  !staged.length ||
+                  merging || !staged.length ||
                   !summary.trim() ||
                   !profile
                 }

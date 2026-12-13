@@ -11,6 +11,39 @@ import (
 	"repo-berth/internal/model"
 )
 
+// Check both index gitlinks (including uninitialized ones) and nested repositories.
+func (s *Service) protectDirectory(root *os.Root, path string, recursive bool) error {
+	info, e := root.Lstat(path)
+	if e != nil || !info.IsDir() {
+		return e
+	}
+	blocked := model.Err("SUBMODULE", "目录包含子仓库，请单独管理子仓库")
+	raw, e := s.runner().Run(s.ctx, root.Name(), nil, nil, "ls-files", "-s", "-z", "--", filepath.ToSlash(path))
+	if e != nil {
+		return e
+	}
+	for _, record := range strings.Split(raw, "\x00") {
+		meta, file, _ := strings.Cut(record, "\t")
+		if strings.HasPrefix(meta, "160000 ") && (recursive || file == filepath.ToSlash(path)) {
+			return blocked
+		}
+	}
+	if !recursive {
+		if _, e = root.Lstat(filepath.Join(path, ".git")); e == nil || !os.IsNotExist(e) {
+			return blocked
+		}
+		return nil
+	}
+	return fs.WalkDir(root.FS(), filepath.ToSlash(path), func(_ string, d fs.DirEntry, e error) error {
+		if e != nil {
+			return e
+		}
+		if strings.EqualFold(d.Name(), ".git") {
+			return blocked
+		}
+		return nil
+	})
+}
 func validEntryName(name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, "-") {
@@ -81,6 +114,9 @@ func (s *Service) RenameWorkingPath(id, path, name string) error {
 	} else if !os.IsNotExist(err) {
 		return model.Err("WRITE_FAILED", "无法访问目标路径，请检查权限")
 	}
+	if err := s.protectDirectory(root, oldFull, true); err != nil {
+		return err
+	}
 	if err := root.Rename(oldFull, newFull); err != nil {
 		return model.Err("WRITE_FAILED", "无法重命名，请检查权限或文件是否被占用")
 	}
@@ -110,6 +146,9 @@ func (s *Service) DeleteWorkingPath(id, path string) error {
 		return model.Err("FILE_MISSING", "目标不存在，可能已被删除")
 	}
 	if info.IsDir() {
+		if err := s.protectDirectory(root, full, true); err != nil {
+			return err
+		}
 		if err := root.RemoveAll(full); err != nil {
 			return model.Err("WRITE_FAILED", "无法删除目录，请检查权限")
 		}
@@ -161,6 +200,14 @@ func (s *Service) CopyWorkingPath(id, source, destinationDir string, cut bool) e
 		return model.Err("FILE_EXISTS", "目标位置已有同名文件或目录")
 	} else if !os.IsNotExist(err) {
 		return model.Err("WRITE_FAILED", "无法访问目标路径，请检查权限")
+	}
+	if err := s.protectDirectory(root, src, true); err != nil {
+		return err
+	}
+	if destinationDir != "" {
+		if err := s.protectDirectory(root, destRoot, false); err != nil {
+			return err
+		}
 	}
 	if cut {
 		if err := root.Rename(src, dest); err != nil {

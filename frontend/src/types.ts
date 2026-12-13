@@ -204,6 +204,8 @@ export interface FileEntry {
   directory: boolean;
 }
 export interface GitStatus {
+  operation?: string;
+  submodules?: string[];
   branch: string;
   upstream: string;
   ahead: number;

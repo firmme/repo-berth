@@ -92,6 +92,9 @@ import {
   ActionRow,
 } from "./components";
 import { DiffViewer, SplitDiffView, diffStats, diffChangeKind } from "./diff-view";
+import { MergeDesk, MergePreview, hasConflicts } from "./merge";
+import { Submodules } from "./submodules";
+import { Cloud } from "./cloud";
 import { BranchTreeView } from "./branch-tree";
 import { commitPills } from "./commit-labels";
 import {
@@ -216,11 +219,25 @@ export default function Desktop() {
     refetchInterval: isDesktop ? 15000 : false,
   });
   const rows = useMemo(() => rowsFromState(st), [st]);
+  const [cloudID, setCloudID] = useState("");
   const selected =
+    rows.find((r) => r.id === cloudID && r.repository) ||
     rows.find((r) => r.checkouts.some((c) => c.id === copyID)) ||
     rows.find((r) => r.id === ui.selected);
-  const checkout =
-    selected?.checkouts.find((c) => c.id === copyID) || selected?.checkouts[0];
+  const [cloudAccount, setCloudAccount] = useState("");
+  const cloud = selected?.id === cloudID ? selected : undefined;
+  const browseCloud = (row: Row) => {
+    if (!canLeaveWorktree.current()) return;
+    setCloudAccount(
+      scope.startsWith("account:") ? scope.slice(8) : account?.id || "",
+    );
+    setCloudID(row.id);
+    setPopup("");
+  };
+  const checkout = cloud
+    ? undefined
+    : selected?.checkouts.find((c) => c.id === copyID) ||
+      selected?.checkouts[0];
   const canLeaveWorktree = useRef(() => true);
   const restored = useRef(false);
   useEffect(() => {
@@ -363,8 +380,6 @@ export default function Desktop() {
     networkActivity = `${currentTask.state === "queued" ? "排队中" : "进行中"} · ${taskNames[currentTask.kind] || currentTask.kind}`;
   } else if (refreshingStatus) {
     networkActivity = "正在读取仓库状态…";
-  } else if (remoteCheck.isFetching) {
-    networkActivity = "正在检查远端更新…";
   }
   checkRemoteUpdateRef.current = () => {
     if (
@@ -554,6 +569,7 @@ export default function Desktop() {
   const choose = (row: Row, id?: string, chosenRemote?: string) => {
     const nextCheckout = id || row.checkouts[0]?.id || "";
     if (nextCheckout !== (checkout?.id || "") && !canLeaveWorktree.current()) return false;
+    setCloudID("");
     setCopyID(nextCheckout);
     if (chosenRemote && id)
       setRemoteChoices((v) => ({ ...v, [id]: chosenRemote }));
@@ -908,6 +924,41 @@ export default function Desktop() {
       {label}
     </button>
   );
+  const [mergeSource, previewMerge] = useState("");
+  const [modules, showModules] = useState(false);
+  const [parents, setParents] = useState<Record<string, string>>({});
+  const [desk, openDesk] = useState(false);
+  const [fetchForMerge, setFetchForMerge] = useState<{
+    task: string;
+    id: string;
+    source: string;
+  }>();
+  const conflicts = hasConflicts(status.data);
+  useEffect(() => {
+    openDesk(false);
+    previewMerge("");
+    showModules(false);
+  }, [checkout?.id]);
+  useEffect(() => {
+    if (conflicts) openDesk(true);
+  }, [checkout?.id, conflicts]);
+  useEffect(() => {
+    if (!fetchForMerge) return;
+    const t = st.tasks.find((t) => t.id === fetchForMerge.task);
+    if (!t || ["queued", "running"].includes(t.state)) return;
+    setFetchForMerge(undefined);
+    if (
+      t.state === "succeeded" &&
+      checkout?.id === fetchForMerge.id &&
+      fetchForMerge.source ===
+        "refs/remotes/" + remote + "/" + status.data?.branch
+    )
+      previewMerge(fetchForMerge.source);
+  }, [fetchForMerge, st.tasks, checkout?.id, remote, status.data?.branch]);
+  const mergeBranch = (b: { name: string; remote: string }) => {
+    setPopup("");
+    previewMerge((b.remote ? "refs/remotes/" : "refs/heads/") + b.name);
+  };
   const branchList = branches.data || [];
   const localBranches = branchList.filter((branch) => !branch.remote);
   const remoteBranches = branchList.filter((branch) => branch.remote);
@@ -955,6 +1006,7 @@ export default function Desktop() {
             collapsed={collapsedBranchFolders}
             setCollapsed={setCollapsedBranchFolders}
             onSwitch={switchBranch}
+            onMerge={mergeBranch}
             busy={busy}
           />
           {remoteBranches.length > 0 && (
@@ -967,6 +1019,7 @@ export default function Desktop() {
                 collapsed={collapsedBranchFolders}
                 setCollapsed={setCollapsedBranchFolders}
                 onSwitch={switchBranch}
+                onMerge={mergeBranch}
                 busy={busy}
               />
             </>
@@ -1101,7 +1154,7 @@ export default function Desktop() {
               )}
               <span>
                 <small>当前仓库</small>
-                <h1>{selected?.name || "选择仓库"}</h1>
+                <h1>{cloud?.name || selected?.name || "选择仓库"}</h1>
               </span>
               <ChevronDown size={14} />
             </>,
@@ -1186,6 +1239,10 @@ export default function Desktop() {
               {remote && !account && (
                 <button onClick={() => show("binding")}>配置访问账号</button>
               )}
+              {remote&&checkout&&status.data&&!status.data.detached&&<button disabled={networkDisabled||conflicts} onClick={()=>{setPopup("");void execute(async()=>{
+                const task=await api("GitNetwork",checkout.id,remote,"fetch-merge");
+                setFetchForMerge({task,id:checkout.id,source:"refs/remotes/"+remote+"/"+status.data!.branch})
+              })}}>获取并合并远端同名分支…</button>}
               {remote && ["fetch", "pull", "push"].map((op) => (
                 <button
                   key={op}
@@ -1206,6 +1263,7 @@ export default function Desktop() {
           )}
         </div>
         <div className="toolbar-spacer" />
+        {checkout&&selected?.repository&&<button className="rb-tool" onClick={()=>browseCloud(selected)}>云端代码</button>}
         <div className="toolbar-unit account-unit" data-desktop-popup>
           {popupButton(
             "accounts",
@@ -1282,7 +1340,7 @@ export default function Desktop() {
           <div className="repository-picker-list">
             {filtered.map((row) => (
               <div className="repository-picker-group" key={row.id}>
-                {row.checkouts.length ? (
+                {row.checkouts.length && scope!=="cloud" ? (
                   row.checkouts.map((c) => (
                     <button
                       key={c.id}
@@ -1312,15 +1370,15 @@ export default function Desktop() {
                     </button>
                   ))
                 ) : (
-                  <button className="repository-row" onClick={() => clone(row)}>
+                  <button className="repository-row" onClick={() => browseCloud(row)}>
                     <RepositoryMark name={row.name} />
                     <span>
                       <strong>
                         {row.owner}/{row.name}
                       </strong>
-                      <small>云端仓库 · 点击克隆</small>
+                      <small>云端仓库 · 浏览代码</small>
                     </span>
-                    <Plus size={15} />
+                    <ChevronRight size={15} />
                   </button>
                 )}
               </div>
@@ -1373,6 +1431,8 @@ export default function Desktop() {
         <div className="desktop-fatal">
           <Loading />
         </div>
+      ) : cloud?.repository ? (
+        <Cloud key={cloud.id} repo={cloud.repository} st={st} initial={cloudAccount} clone={a=>{setCloudAccount(a); clone(cloud)}} back={cloud.checkouts.length?()=>choose(cloud,cloud.checkouts.find(c=>c.id===copyID)?.id):undefined}/>
       ) : checkout?.plainDirectory ? (
         <main className="desktop-plain-directory">
           <FolderOpen size={36} />
@@ -1457,6 +1517,8 @@ export default function Desktop() {
           execute={execute}
           configure={() => show("repository")}
           accountSettings={() => show("accounts")}
+          showModules={()=>showModules(true)}
+          showConflicts={()=>openDesk(true)}
           canLeaveRef={canLeaveWorktree}
           openRepository={() =>
             void execute(() => api("OpenRepository", selected!.id))
@@ -1506,7 +1568,17 @@ export default function Desktop() {
           </main>
         </div>
       )}
+      {checkout&&modules&&<Submodules id={checkout.id} st={st} account={account?.id||""} close={()=>showModules(false)} enter={child=>{
+        if(!canLeaveWorktree.current())return;
+        setParents(p=>({...p,[child]:checkout.id}));
+        setCopyID(child);setTab("changes");showModules(false);
+      }}/>}
+      {checkout&&mergeSource&&<MergePreview id={checkout.id} remote={remote} source={mergeSource} close={()=>previewMerge("")}/>}
+      {checkout&&desk&&<MergeDesk id={checkout.id} remote={remote} close={()=>openDesk(false)}/>}
       <footer className="desktop-statusbar">
+        {checkout&&parents[checkout.id]&&<button onClick={()=>openTarget(parents[checkout.id])}>返回父仓库</button>}
+        {checkout&&!checkout.plainDirectory&&<button onClick={()=>showModules(true)}>子仓库{status.data?.submodules?.length?" ("+status.data.submodules.length+")":""}</button>}
+        {checkout&&ahead>0&&behind>0&&!conflicts&&<button onClick={()=>setPopup("network")}>分支已分叉 · 合并远端分支</button>}
         <span className="desktop-env-status">
           {version}
           {!isDesktop
@@ -1632,6 +1704,7 @@ export default function Desktop() {
           onImported={(rowID, id) => {
             if ((id || rowID) !== checkout?.id && !canLeaveWorktree.current()) return;
             ui.set({ selected: rowID, view: "repositories" });
+            setCloudID("");
             setCopyID(id || rowID);
             setTab("changes");
           }}
@@ -1646,7 +1719,7 @@ export default function Desktop() {
             execute={execute}
             initial={cloneRequest}
             preferredAccountID={
-              scope.startsWith("account:") ? scope.slice(8) : account?.id
+              cloud ? cloudAccount : scope.startsWith("account:") ? scope.slice(8) : account?.id
             }
             onDone={() => {
               closePanel();
@@ -1659,7 +1732,7 @@ export default function Desktop() {
           <CloneURLForm
             key={cloneRequest?.destination || "new"}
             st={st} execute={execute} initial={cloneRequest}
-            preferredAccountID={scope.startsWith("account:") ? scope.slice(8) : account?.id}
+            preferredAccountID={cloud ? cloudAccount : scope.startsWith("account:") ? scope.slice(8) : account?.id}
             onDone={closePanel}
           />
         </Modal>
