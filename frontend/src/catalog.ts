@@ -1,3 +1,4 @@
+import { displayRepositoryPath } from "./repository-path";
 import type { State, Repository, Checkout } from "./types";
 export type Execute = (fn: () => Promise<unknown>) => Promise<void>;
 export type Row = {
@@ -80,10 +81,10 @@ export function filterRows(
   st: State,
 ): Row[] {
   const words = query.trim().toLocaleLowerCase();
-  return rows.filter(
+  const filtered = rows.filter(
     (r) =>
       (!words ||
-        `${r.owner}/${r.name} ${r.description} ${r.checkouts.map((c) => c.path).join(" ")}`
+        `${r.owner}/${r.name} ${r.description} ${r.checkouts.map((c) => c.path + " " + displayRepositoryPath(c.path)).join(" ")}`
           .toLocaleLowerCase()
           .includes(words)) &&
       (scope === "all" ||
@@ -106,4 +107,17 @@ export function filterRows(
         (visibility === "private" && r.repository?.private) ||
         (visibility === "public" && r.repository && !r.repository.private)),
   );
+
+  if (scope === "cloud") {
+    const updated = (row: Row) => {
+      const ms = Date.parse(row.repository?.updatedAt || "");
+      return Number.isNaN(ms) ? -Infinity : ms;
+    };
+    filtered.sort((a, b) =>
+      updated(b) - updated(a) ||
+      (a.owner + "/" + a.name).localeCompare(b.owner + "/" + b.name) ||
+      a.id.localeCompare(b.id),
+    );
+  }
+  return filtered;
 }

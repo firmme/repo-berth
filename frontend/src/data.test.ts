@@ -166,3 +166,29 @@ describe("repository projection", () => {
     );
   });
 });
+
+
+it("sorts all cloud accounts by actual updated time without changing recent order", () => {
+  const st = fixture();
+  st.repositories[0].updatedAt = "2026-11-27T22:00:00Z";
+  st.repositories.push(
+    { ...st.repositories[0], id: "newest", name: "z", updatedAt: "2026-11-28T04:00:00+08:00" },
+    { ...st.repositories[0], id: "newer", name: "b", updatedAt: "2026-11-28T00:00:00Z" },
+    { ...st.repositories[0], id: "tie", name: "a", updatedAt: "2026-11-28T00:00:00Z" },
+    { ...st.repositories[0], id: "unknown", name: "aaa", updatedAt: "" },
+  );
+  st.access.push({ id: "personal-z", accountId: "personal", repositoryId: "newest", push: false, syncedAt: "" });
+  st.access.push({ id: "work-b", accountId: "work", repositoryId: "newer", push: false, syncedAt: "" });
+  const rows = rowsFromState(st);
+  expect(rows[0].id).toBe("shared");
+  expect(filterRows(rows, "cloud", "", "", "all", st).map(r => r.id)).toEqual([
+    "tie", "newer", "shared", "newest", "unknown",
+  ]);
+});
+
+it("matches either slash in local-path search without replacing the native path", () => {
+  const st = fixture();
+  st.checkouts[0].path = String.raw`D:\personal\project`;
+  expect(filterRows(rowsFromState(st), "local", "D:/personal/project", "", "all", st)[0].checkouts[0].path)
+    .toBe(String.raw`D:\personal\project`);
+});

@@ -1,3 +1,4 @@
+import { displayRepositoryPath } from "./repository-path";
 import { useState } from "react";
 import { api } from "./api";
 import { Field, Modal } from "./components";
@@ -161,7 +162,7 @@ export function LocalManagement({
                 {c.name} · {c.plainDirectory ? "普通目录" : "Git 仓库"}
                 {busy(c.id) ? " · 任务进行中" : ""}
               </strong>
-              <small>{c.path}</small>
+              <small>{displayRepositoryPath(c.path)}</small>
             </span>
             <button disabled={pending || busy(c.id)} onClick={() => setSelected(c)}>移出管理</button>
           </div>

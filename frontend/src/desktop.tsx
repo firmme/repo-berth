@@ -1,3 +1,4 @@
+import { displayRepositoryPath } from "./repository-path";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1364,7 +1365,7 @@ export default function Desktop() {
                             : row.name}
                           {c.plainDirectory ? " · 普通目录" : ""}
                         </strong>
-                        <small>{c.path}</small>
+                        <small>{displayRepositoryPath(c.path)}</small>
                       </span>
                       {row.favorite && <Star size={13} />}
                     </button>
@@ -1439,7 +1440,7 @@ export default function Desktop() {
           <h1>
             {checkout.name} <small>普通目录 · 非 Git 仓库</small>
           </h1>
-          <p className="path-text">{checkout.path}</p>
+          <p className="path-text">{displayRepositoryPath(checkout.path)}</p>
           <div className="form-actions">
             <button
               onClick={() =>
@@ -1475,7 +1476,7 @@ export default function Desktop() {
             <small>无法读取此仓库的 Git 状态</small>
           </h1>
           <p>{damagedCheckout.message}</p>
-          <p className="path-text">{checkout.path}</p>
+          <p className="path-text">{displayRepositoryPath(checkout.path)}</p>
           <p className="desktop-damaged-note" role="alert">
             移出管理只会清理 Repo Berth
             中的目录记录、账号绑定和分组关联，不会删除磁盘上的目录、文件或 Git
@@ -1760,7 +1761,7 @@ export default function Desktop() {
               >
                 {selected?.checkouts.map((c) => (
                   <option value={c.id} key={c.id}>
-                    {c.path}
+                    {displayRepositoryPath(c.path)}
                   </option>
                 ))}
               </select>
@@ -1875,7 +1876,7 @@ export default function Desktop() {
       {panel === "forget" && checkout && (
         <Modal title="将此本地副本移出管理？" onClose={closePanel}>
           <p>将移除应用记录和账号绑定。磁盘文件和 Git 历史会保留。</p>
-          <p className="path-text">{checkout.path}</p>
+          <p className="path-text">{displayRepositoryPath(checkout.path)}</p>
           <div className="form-actions">
             <button onClick={closePanel}>取消</button>
             <button

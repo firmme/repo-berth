@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import { render, cleanup, screen, waitFor } from "@testing-library/react";
+import { render, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -102,8 +102,17 @@ it("browses a cloud directory, history, split patch and immutable older tree wit
     />,
   );
   await user.click(await screen.findByText("src"));
+  const nav = screen.getByRole("navigation", { name: "仓库路径" });
+  expect(within(nav).getByRole("button", { name: "src" }).getAttribute("aria-current")).toBe("location");
+  await user.click(screen.getByRole("button", { name: "复制路径" }));
+  expect(await navigator.clipboard.readText()).toBe("src");
   await user.click(await screen.findByText("code.ts"));
   expect(await screen.findByText("Hello")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "复制路径" }));
+  expect(await navigator.clipboard.readText()).toBe("src/code.ts");
+  await user.click(within(nav).getByRole("button", { name: "根目录" }));
+  expect(screen.queryByText("code.ts")).toBeNull();
+  expect(screen.queryByRole("button", { name: "复制路径" })).toBeNull();
   await user.click(screen.getByText("提交历史"));
   expect(await screen.findByText("+Hello")).toBeTruthy();
   await user.click(screen.getByText("双栏"));

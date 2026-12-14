@@ -1,3 +1,4 @@
+import { displayRepositoryPath } from "./repository-path";
 import { CloneModules } from "./submodules";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -400,7 +401,7 @@ export function BindingModal({
           });
         }}
       >
-        <p className="path-text">{c.path}</p>
+        <p className="path-text">{displayRepositoryPath(c.path)}</p>
         <Field label="访问账号">
           <select
             value={account}

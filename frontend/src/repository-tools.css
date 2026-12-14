@@ -235,3 +235,40 @@
 .desktop-shell .desktop-statusbar > button {
   white-space: nowrap;
 }
+
+.desktop-shell .rb-cloud-toolbar select {
+  width: auto;
+  min-width: min(110px, 100%);
+  height: auto;
+  min-height: 34px;
+  line-height: normal;
+  padding-block: 5px;
+  box-sizing: border-box;
+}
+.rb-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.desktop-shell .rb-bar .rb-breadcrumb button {
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  height: auto;
+  min-height: 27px;
+  padding: 2px 3px;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rb-breadcrumb button:hover,
+.rb-breadcrumb button:focus-visible {
+  text-decoration: underline;
+}
+.rb-breadcrumb [aria-current="location"] {
+  font-weight: 600;
+}

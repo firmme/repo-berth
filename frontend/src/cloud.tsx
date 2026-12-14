@@ -88,11 +88,12 @@ export function Cloud({
   const sha = ref && (snapshot || ref.commit.sha);
   return (
     <section className="rb-page">
-      <div className="rb-bar">
+      <div className="rb-bar rb-cloud-toolbar">
         <strong>
           {repo.owner}/{repo.name}
         </strong>
         <select
+          title={accounts.find((a) => a.id === account)?.login}
           aria-label="云端访问账号"
           value={account}
           onChange={(e) => {
@@ -108,6 +109,7 @@ export function Cloud({
           ))}
         </select>
         <select
+          title={ref?.name}
           aria-label="云端分支"
           value={ref?.name || ""}
           onChange={(e) => {
@@ -253,7 +255,7 @@ function Tree({ id, account, sha }: Scope) {
     enabled: selected?.type === "blob" && selected.size <= 2097152,
   });
   const [raw, setRaw] = useState(false);
-  const path = [...dirs, selected].map((x) => x?.path).join("/");
+  const path = (selected ? [...dirs, selected] : dirs).map((x) => x.path).join("/");
   const go = (next: Entry[], item?: Entry) => {
     setDirs(next);
     open(item);
@@ -289,14 +291,24 @@ function Tree({ id, account, sha }: Scope) {
       </aside>
       <main>
         <div className="rb-bar">
-          <button onClick={() => ancestor([])}>根目录</button>
-          {dirs.map((d, i) => (
-            <button key={i} onClick={() => ancestor(dirs.slice(0, i + 1))}>
-              {d.path}
-            </button>
-          ))}
-          {selected?.path}
-          {selected && (
+          <nav className="rb-breadcrumb" aria-label="仓库路径">
+            <button type="button" aria-current={path ? undefined : "location"} onClick={() => ancestor([])}>根目录</button>
+            {dirs.map((d, i) => (
+              <Fragment key={i}>
+                <span aria-hidden="true">/</span>
+                <button type="button" aria-current={!selected && i === dirs.length - 1 ? "location" : undefined} onClick={() => ancestor(dirs.slice(0, i + 1))}>
+                  {d.path}
+                </button>
+              </Fragment>
+            ))}
+            {selected && (
+              <>
+                <span aria-hidden="true">/</span>
+                <span aria-current="location">{selected.path}</span>
+              </>
+            )}
+          </nav>
+          {path && (
             <button onClick={() => navigator.clipboard.writeText(path)}>
               复制路径
             </button>

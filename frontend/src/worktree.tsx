@@ -1,3 +1,4 @@
+import { displayRepositoryPath } from "./repository-path";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1579,7 +1580,7 @@ export function Worktree({
                   ? "查看你的修改"
                   : "没有本地变更"}
             </h2>
-            <p className="desktop-checkout-path">{c.path}</p>
+            <p className="desktop-checkout-path">{displayRepositoryPath(c.path)}</p>
             {files.length > 0 && <p>选择左侧文件查看差异。</p>}
             <div className="desktop-next-actions">
               <ActionRow
