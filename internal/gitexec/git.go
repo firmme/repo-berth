@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -163,6 +164,12 @@ func (r Runner) Run(ctx context.Context, dir string, auth *Auth, config []string
 }
 
 func (r Runner) runInput(ctx context.Context, dir string, auth *Auth, config []string, input string, args ...string) (string, error) {
+	return r.runOutput(ctx, dir, auth, config, input, nil, args...)
+}
+
+// customStdout is private and used only for bounded, structured local Git output.
+// Re-create its receiver if the existing ownership recovery retries the command.
+func (r Runner) runOutput(ctx context.Context, dir string, auth *Auth, config []string, input string, customStdout func() io.Writer, args ...string) (string, error) {
 	base := []string{"-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "credential.helper=", "-c", "http.followRedirects=false", "-c", "protocol.file.allow=never", "-c", "protocol.ext.allow=never", "-c", "core.fsmonitor=false"}
 	for _, setting := range r.lineEndingConfig(ctx, dir) {
 		base = append(base, "-c", setting)
@@ -205,6 +212,9 @@ func (r Runner) runInput(ctx context.Context, dir string, auth *Auth, config []s
 		hideWindow(cmd)
 		var stdout, stderr cappedBuffer
 		cmd.Stdout = &stdout
+		if customStdout != nil {
+			cmd.Stdout = customStdout()
+		}
 		cmd.Stderr = &progressWriter{buffer: &stderr, callback: r.Progress}
 		err := cmd.Run()
 		out := stdout.String()
@@ -327,48 +337,6 @@ func (r Runner) Remotes(ctx context.Context, path string) ([]Remote, error) {
 		result = append(result, Remote{Name: name, URL: fetchURL, PushURL: pushURL})
 	}
 	return result, nil
-}
-
-func (r Runner) Files(ctx context.Context, path string) ([]FileEntry, error) {
-	tracked, err := r.Run(ctx, path, nil, nil, "ls-files", "-z")
-	if err != nil {
-		return nil, err
-	}
-	others, err := r.Run(ctx, path, nil, nil, "ls-files", "-z", "--others", "--exclude-standard")
-	if err != nil {
-		return nil, err
-	}
-	ignored, err := r.Run(ctx, path, nil, nil, "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
-	if err != nil {
-		return nil, err
-	}
-	entries := []FileEntry{}
-	seen := map[string]bool{}
-	add := func(raw string, isTracked, isIgnored bool) error {
-		for _, file := range strings.Split(raw, "\x00") {
-			directory := strings.HasSuffix(file, "/")
-			file = strings.TrimSuffix(file, "/")
-			if file == "" || seen[file] {
-				continue
-			}
-			if len(entries) >= 50000 {
-				return model.Err("FILE_LIMIT", "仓库文件过多，请使用筛选或外部工具查看")
-			}
-			seen[file] = true
-			entries = append(entries, FileEntry{Path: file, Tracked: isTracked, Ignored: isIgnored, Directory: directory})
-		}
-		return nil
-	}
-	if err := add(tracked, true, false); err != nil {
-		return nil, err
-	}
-	if err := add(others, false, false); err != nil {
-		return nil, err
-	}
-	if err := add(ignored, false, true); err != nil {
-		return nil, err
-	}
-	return entries, nil
 }
 
 // RemoteHead queries the remote branch tip without downloading objects. It is
