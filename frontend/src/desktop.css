@@ -2,3 +2,7 @@
 @import "./desktop-workbench.css";
 @import "./desktop-overlays.css";
 @import "./repository-tools.css";
+
+.tree-page-action { display: block; border: 0; background: transparent; color: inherit; padding-block: 5px; font: inherit; }
+button.tree-page-action { cursor: pointer; }
+button.tree-toggle-button[aria-pressed="true"] { background: var(--surface-hover, rgba(125,125,125,.16)); }

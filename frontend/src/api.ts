@@ -11,6 +11,7 @@ import type {
   Commit,
   Branch,
   FileEntry,
+  WorkingTreePage,
   RemoteCheck,
   LineEndingRisk,
   ThirdPartyNotices,
@@ -188,6 +189,8 @@ interface Methods {
   GitStatus: (id: string) => GitStatus;
   CheckoutHealth: (id: string) => CheckoutHealth;
   GitFiles: (id: string) => FileEntry[];
+  GitTreeChildren: (id: string, dir: string, offset: number, ignored: boolean) => WorkingTreePage;
+  GitTreeCount: (id: string) => number;
   CheckRemoteUpdate: (id: string, remote: string) => RemoteCheck;
   GitDiff: (id: string, file: string, staged: boolean) => string;
   GitHistory: (id: string) => Commit[];

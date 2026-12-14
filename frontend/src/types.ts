@@ -197,6 +197,15 @@ export interface CommitBinaryDiff {
   truncated: boolean;
   windowSize: number;
 }
+export interface WorkingTreeChild extends FileEntry {
+  hasChildren: boolean;
+  repository: boolean;
+}
+export interface WorkingTreePage {
+  entries: WorkingTreeChild[];
+  next: number;
+}
+
 export interface FileEntry {
   path: string;
   tracked: boolean;

@@ -53,7 +53,7 @@ type Props = {
   openPreview: (path: string) => void;
   openEditor: (path: string) => void;
   editable: (file?: FileStatus) => boolean;
-  isChanged: (file: FileStatus) => boolean;
+  hasChanges: (node: FileTreeNode) => boolean;
 };
 
 export function FileContextMenu({
@@ -78,7 +78,7 @@ export function FileContextMenu({
   openPreview,
   openEditor,
   editable,
-  isChanged,
+  hasChanges,
 }: Props) {
   return (
     <>
@@ -116,7 +116,7 @@ export function FileContextMenu({
               )}
               {menu.node.path && <div className="context-separator" />}
               {menu.node.path &&
-                flattenTree(menu.node).some(isChanged) && (
+                hasChanges(menu.node) && (
                   <button
                     onClick={() =>
                       stageNode(menu.node, !nodeStaged(menu.node))
@@ -125,9 +125,9 @@ export function FileContextMenu({
                     {nodeStaged(menu.node) ? "取消暂存目录" : "暂存目录"}
                   </button>
                 )}
-              {flattenTree(menu.node).some(isChanged) && <button onClick={() => discardNode(menu.node)}><Undo2 size={14} />丢弃目录中的修改…</button>}
+              {hasChanges(menu.node) && <button onClick={() => discardNode(menu.node)}><Undo2 size={14} />丢弃目录中的修改…</button>}
               {menu.node.path &&
-                flattenTree(menu.node).some((file) => file.ignored) && (
+                (menu.node.ignored || flattenTree(menu.node).some((file) => file.ignored)) && (
                   <button onClick={() => forceTrackNode(menu.node)}>
                     <Plus size={14} />
                     强制跟踪
@@ -256,7 +256,7 @@ export function FileContextMenu({
                 粘贴{clipboard?.cut ? "（移动）" : ""}
               </button>
               <div className="context-separator" />
-              {isChanged(menu.node.file!) && (
+              {hasChanges(menu.node) && (
                 <button
                   onClick={() =>
                     stageNode(menu.node, !nodeStaged(menu.node))
@@ -265,7 +265,7 @@ export function FileContextMenu({
                   {nodeStaged(menu.node) ? "取消暂存" : "暂存"}
                 </button>
               )}
-              {isChanged(menu.node.file!) && <button onClick={() => discardNode(menu.node)}><Undo2 size={14} />丢弃文件修改…</button>}
+              {hasChanges(menu.node) && <button onClick={() => discardNode(menu.node)}><Undo2 size={14} />丢弃文件修改…</button>}
               {menu.node.file!.ignored && (
                 <button onClick={() => forceTrackNode(menu.node)}>
                   <Plus size={14} />

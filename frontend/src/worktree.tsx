@@ -1,7 +1,7 @@
 import { displayRepositoryPath } from "./repository-path";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
   ChevronRight,
@@ -66,6 +66,7 @@ import type {
   State,
   WorkingFileInfo,
   WorkingFilePreview,
+  WorkingTreePage,
   RecoveryRequest,
 } from "./types";
 import type { Execute, Row } from "./catalog";
@@ -89,7 +90,6 @@ import {
   buildFileTree,
   fileStats,
   findTreeNode,
-  flattenTree,
   folderPaths,
   fileStatusKind,
   folderStatusKind,
@@ -230,10 +230,36 @@ export function Worktree({
   ).length;
   const merging = !!status?.operation || !!conflictCount;
   const modules = new Set(status?.submodules);
-  const allFiles = useQuery({
-    queryKey: ["git", "files", c.id],
-    queryFn: () => api("GitFiles", c.id),
-    enabled: tab === "changes" && fileView === "all",
+  const [includeIgnored, setIncludeIgnored] = useState(false);
+  const [treeOffsets, setTreeOffsets] = useState<Record<string, number[]>>({});
+  const [isExpandingTree, setIsExpandingTree] = useState(false);
+  const expandRun = useRef(0);
+  const directoryQuery = (path: string, offset: number) => ({
+    queryKey: ["git", "file-tree", c.id, includeIgnored, path, offset] as const,
+    queryFn: () => api("GitTreeChildren", c.id, path, offset, includeIgnored),
+    staleTime: 15_000,
+    retry: false as const,
+  });
+  const fileTreeActive = tab === "changes" && fileView === "all";
+  const trackedCount = useQuery({
+    queryKey: ["git", "tree-count", c.id],
+    queryFn: () => api("GitTreeCount", c.id),
+    enabled: fileTreeActive,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const requests = fileTreeActive
+    ? [...expandedFolders].flatMap((path) => (treeOffsets[path] || [0]).map((offset) => ({ path, offset })))
+    : [];
+  const directories = useQueries({ queries: requests.map(({ path, offset }) => directoryQuery(path, offset)) });
+  const results = new Map<string, { pages: WorkingTreePage[]; fetching: boolean; error?: unknown; retry?: () => void }>();
+  requests.forEach(({ path }, i) => {
+    const q = directories[i];
+    const current = results.get(path) || { pages: [], fetching: false };
+    if (q.data) current.pages.push(q.data);
+    if (q.isFetching || q.isPending && !q.isError) current.fetching = true;
+    if (q.isError) { current.error = q.error; current.retry = () => { void q.refetch(); }; }
+    results.set(path, current);
   });
   const staged = files.filter(hasStaged);
   const isChanged = (f: FileStatus) => hasStaged(f) || hasUnstaged(f);
@@ -241,23 +267,6 @@ export function Worktree({
     () => new Map(files.map((file) => [file.path, file])),
     [files],
   );
-  const sourceFiles = useMemo(() => {
-    if (fileView === "changes") return files;
-    return (allFiles.data || []).map((entry) => {
-      const changed = statusByPath.get(entry.path);
-      return (
-        changed || {
-          path: entry.path,
-          originalPath: "",
-          index: " ",
-          worktree: " ",
-          tracked: entry.tracked,
-          ignored: entry.ignored,
-          isDir: entry.directory,
-        }
-      );
-    });
-  }, [allFiles.data, fileView, files, statusByPath]);
   const fullyStaged = (f: FileStatus) => stageOverrides[f.path] ?? (hasStaged(f) && !hasUnstaged(f));
   const stageFiles = async (targets: FileStatus[], next: boolean) => {
     if (!targets.length) return;
@@ -277,17 +286,29 @@ export function Worktree({
       setStagingPaths((old) => { const nextValues = new Set(old); for (const f of targets) nextValues.delete(f.path); return nextValues; });
     }
   };
-  const filtered = sourceFiles.filter((f) =>
-    f.path.toLowerCase().includes(filter.toLowerCase()),
+  const searchTerm = filter.trim().toLowerCase();
+  const filtered = useMemo(() => files.filter((f) => f.path.toLowerCase().includes(searchTerm)), [files, searchTerm]);
+  const lazyNodes = (dir: string): FileTreeNode[] => (results.get(dir)?.pages || []).flatMap((page) =>
+    page.entries.flatMap((entry) => {
+      const children = entry.directory && expandedFolders.has(entry.path) ? lazyNodes(entry.path) : [];
+      if (searchTerm && !entry.directory && !entry.path.toLowerCase().includes(searchTerm)) return [];
+      return [{
+        name: entry.path.slice(entry.path.lastIndexOf("/") + 1),
+        path: entry.path,
+        isDir: entry.directory,
+        hasChildren: entry.hasChildren,
+        ignored: entry.ignored,
+        children,
+        file: entry.directory ? undefined : statusByPath.get(entry.path) || {
+          path: entry.path, originalPath: "", index: " ", worktree: " ",
+          tracked: entry.tracked, ignored: entry.ignored,
+        },
+      }];
+    }),
   );
-  const tree = useMemo(
-    () =>
-      buildFileTree(
-        filtered,
-        fileView === "all" ? { name: c.name, path: "" } : undefined,
-      ),
-    [filtered, fileView, c.name],
-  );
+  const tree = fileView === "all"
+    ? [{ name: c.name, path: "", isDir: true, hasChildren: true, children: lazyNodes("") }]
+    : buildFileTree(filtered);
   const selectedNode = useMemo(
     () => findTreeNode(tree, treeSelected),
     [tree, treeSelected],
@@ -297,28 +318,56 @@ export function Worktree({
       ? selectedNode.path
       : parentPath(selectedNode.path)
     : "";
-  const allFolderPaths = useMemo(() => folderPaths(tree), [tree]);
   const initializedFoldersKey = useRef("");
   useEffect(() => {
-    const key = `${c.id}:${fileView}`;
+    const key = c.id + ":" + fileView;
     if (initializedFoldersKey.current === key || !tree.length) return;
     initializedFoldersKey.current = key;
-    if (fileView === "changes") {
-      setExpandedFolders(new Set(folderPaths(tree)));
-      return;
-    }
-    const next = new Set<string>();
-    if (tree.length === 1 && tree[0].path === "") {
-      next.add(tree[0].path);
-      for (const child of tree[0].children)
-        if (child.isDir) next.add(child.path);
-    } else {
-      for (const node of tree) if (node.isDir) next.add(node.path);
-    }
-    setExpandedFolders(next);
+    expandRun.current++;
+    setIsExpandingTree(false);
+    setTreeOffsets({});
+    setExpandedFolders(new Set(fileView === "changes" ? folderPaths(tree) : [""]));
   }, [tree, c.id, fileView]);
-  const expandAllTree = () => setExpandedFolders(new Set(allFolderPaths));
-  const collapseAllTree = () => setExpandedFolders(new Set());
+  const expandAllTree = async () => {
+    const token = ++expandRun.current;
+    const open = new Set<string>();
+    const queue = [{ path: "", depth: 0 }];
+    setTreeOffsets({});
+    setExpandedFolders(new Set([""]));
+    setIsExpandingTree(true);
+    try {
+      while (queue.length && open.size < 24 && expandRun.current === token) {
+        const { path, depth } = queue.shift()!;
+        open.add(path);
+        setExpandedFolders(new Set(open));
+        try {
+          const page = await client.fetchQuery(directoryQuery(path, 0));
+          // Root=0: automatically open root plus at most two nested levels.
+          if (depth < 2) for (const entry of page.entries) {
+            if (entry.directory && entry.hasChildren && queue.length + open.size < 24)
+              queue.push({ path: entry.path, depth: depth + 1 });
+          }
+        } catch { /* The row shows a retry action. Other folders can still load. */ }
+      }
+    } finally {
+      if (expandRun.current === token) setIsExpandingTree(false);
+    }
+  };
+  const collapseAllTree = () => {
+    expandRun.current++;
+    setIsExpandingTree(false);
+    setExpandedFolders(new Set());
+  };
+  const toggleTreeFolder = (path: string) => {
+    expandRun.current++;
+    setIsExpandingTree(false);
+    setExpandedFolders((old) => {
+      if (!old.has(path)) return new Set([...old, path]);
+      return new Set([...old].filter((entry) => entry !== path && !(path ? entry.startsWith(path + "/") : true)));
+    });
+  };
+  const changedUnder = (node: FileTreeNode) => (node.file ? [node.file] :
+    files.filter((f) => !node.path || f.path.startsWith(node.path + "/"))).filter(isChanged);
   const hasUnsavedEditor = !!editing && editorText !== editorOriginal;
   const confirmDiscard = () =>
     !editorSaving && (!hasUnsavedEditor || window.confirm("丢弃未保存的编辑？"));
@@ -519,7 +568,7 @@ export function Worktree({
   const stageNode = (node: FileTreeNode, next: boolean) => {
     setMenu(undefined);
     void stageFiles(
-      (node.file ? [node.file] : flattenTree(node)).filter(isChanged),
+      changedUnder(node),
       next,
     );
   };
@@ -529,9 +578,7 @@ export function Worktree({
     setRecovery({ kind: "discard", paths: node.path ? [node.path] : [], all: !node.path, includeUntracked: !node.isDir && node.file?.index === "?", target: "", mode: "mixed" });
   };
   const nodeStaged = (node: FileTreeNode) => {
-    const targets = (node.file ? [node.file] : flattenTree(node)).filter(
-      isChanged,
-    );
+    const targets = changedUnder(node);
     return targets.length > 0 && targets.every(fullyStaged);
   };
   const ignoreNode = (node: FileTreeNode) => {
@@ -539,7 +586,7 @@ export function Worktree({
     void execute(async () => {
       await api("AddToGitignore", c.id, node.path, node.isDir);
       await client.invalidateQueries({ queryKey: ["git", "status", c.id] });
-      await client.invalidateQueries({ queryKey: ["git", "files", c.id] });
+      await refreshWorkingQueries(client, c.id);
     });
   };
   const forceTrackNode = (node: FileTreeNode) => {
@@ -547,7 +594,7 @@ export function Worktree({
     void execute(async () => {
       await api("ForceTrackFile", c.id, node.path);
       await client.invalidateQueries({ queryKey: ["git", "status", c.id] });
-      await client.invalidateQueries({ queryKey: ["git", "files", c.id] });
+      await refreshWorkingQueries(client, c.id);
     });
   };
   const untrackNode = (node: FileTreeNode) => {
@@ -561,7 +608,7 @@ export function Worktree({
     void execute(async () => {
       await api("UntrackFile", c.id, node.path, node.isDir);
       await client.invalidateQueries({ queryKey: ["git", "status", c.id] });
-      await client.invalidateQueries({ queryKey: ["git", "files", c.id] });
+      await refreshWorkingQueries(client, c.id);
     });
   };
   const updateCursorLine = () => {
@@ -571,8 +618,14 @@ export function Worktree({
   const renderTree = (nodes: FileTreeNode[], depth: number): ReactNode[] =>
     nodes.flatMap((node) => {
       if (node.isDir) {
-        const expanded = !!filter || expandedFolders.has(node.path);
-        const stats = treeStats(node);
+        const expandable = node.hasChildren ?? node.children.length > 0;
+        const expanded = expandable && (fileView === "changes" && !!searchTerm || expandedFolders.has(node.path));
+        const scoped = fileView === "all" ? changedUnder(node) : undefined;
+        const stats = scoped ? scoped.map(fileStats).reduce((a,b) => ({
+          additions:a.additions+b.additions, deletions:a.deletions+b.deletions,
+        }), { additions:0, deletions:0 }) : treeStats(node);
+        const result = fileView === "all" ? results.get(node.path) : undefined;
+        const nextPage = result?.pages.at(-1)?.next ?? -1;
         return [
           <div
             className={`tree-folder status-${folderStatusKind(node)} ${treeSelected === node.path ? "selected" : ""}`}
@@ -580,20 +633,13 @@ export function Worktree({
             style={{ paddingLeft: 8 + depth * 14 }}
             onClick={() => {
               setTreeSelected(node.path);
-              setExpandedFolders((old) => {
-                const next = new Set(old);
-                if (next.has(node.path)) next.delete(node.path);
-                else next.add(node.path);
-                return next;
-              });
+              if (expandable) toggleTreeFolder(node.path);
             }}
             onContextMenu={(event) => openMenu(event, node)}
           >
-            {expanded ? (
-              <ChevronDown size={13} />
-            ) : (
-              <ChevronRight size={13} />
-            )}
+            {expandable ? (
+              expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />
+            ) : <span aria-hidden="true" style={{ display: "inline-block", width: 13 }} />}
             {expanded ? <FolderOpen size={14} /> : <Folder size={14} />}
             <span className="tree-name" title={node.path}>
               {node.name}
@@ -606,6 +652,15 @@ export function Worktree({
             )}
           </div>,
           ...(expanded ? renderTree(node.children, depth + 1) : []),
+          ...(expanded && result?.fetching ? [
+            <div className="tree-page-action" key={"loading:" + node.path} style={{ paddingLeft: 24 + depth * 14 }}>正在读取目录…</div>,
+          ] : []),
+          ...(expanded && result?.error ? [
+            <button type="button" className="tree-page-action" key={"retry:" + node.path} title={errorMessage(result.error)} style={{ paddingLeft: 24 + depth * 14 }} onClick={result.retry}>读取失败，重试</button>,
+          ] : []),
+          ...(expanded && nextPage >= 0 && !result?.fetching && !result?.error ? [
+            <button type="button" className="tree-page-action" key={"more:" + node.path} style={{ paddingLeft: 24 + depth * 14 }} onClick={() => setTreeOffsets((old) => ({ ...old, [node.path]: [...new Set([...(old[node.path] || [0]), nextPage])] }))}>加载更多</button>,
+          ] : []),
         ];
       }
       const item = node.file!;
@@ -987,7 +1042,7 @@ export function Worktree({
               <Search size={14} />
               <input
                 aria-label="筛选文件"
-                placeholder="筛选文件…"
+                placeholder={fileView === "all" ? "筛选已加载文件…" : "筛选文件…"}
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
               />
@@ -1009,9 +1064,9 @@ export function Worktree({
               )}
               <span>
                 {fileView === "all"
-                  ? allFiles.isPending
-                    ? "正在读取文件…"
-                    : `${allFiles.data?.length ?? 0} 个文件`
+                  ? trackedCount.data === undefined
+                    ? trackedCount.isError ? "跟踪数暂不可用" : "正在统计跟踪数…"
+                    : `${trackedCount.data > 10000 ? "10000+" : trackedCount.data} 个跟踪文件`
                   : status
                     ? `${files.length} 个变更文件`
                     : "正在读取变更…"}
@@ -1028,12 +1083,20 @@ export function Worktree({
               </button>
               {fileView === "all" && (
                 <>
+                  <button type="button" className="tree-toggle-button" title="显示忽略项" aria-label="显示忽略项" aria-pressed={includeIgnored} onClick={() => {
+                    expandRun.current++;
+                    setIsExpandingTree(false);
+                    setTreeOffsets({});
+                    setExpandedFolders(new Set([""]));
+                    setIncludeIgnored(!includeIgnored);
+                  }}>{includeIgnored ? <Eye size={13} /> : <EyeOff size={13} />}</button>
                   <button
                     type="button"
                     className="tree-toggle-button"
-                    title="展开全部"
-                    aria-label="展开全部"
-                    onClick={expandAllTree}
+                    title="展开前两层目录（最多 24 个目录），更深处可手动展开"
+                    aria-label="展开全部（前两层）"
+                    disabled={isExpandingTree}
+                    onClick={() => void expandAllTree()}
                   >
                     <ChevronsDown size={13} />
                   </button>
@@ -1079,20 +1142,9 @@ export function Worktree({
                 });
               }}
             >
-              {fileView === "all" && allFiles.isPending ? (
-                <Loading />
-              ) : fileView === "all" && allFiles.isError ? (
-                <ErrorNotice message={errorMessage(allFiles.error)} />
-              ) : (
-                <>
-                  {renderTree(tree, 0)}
-                  {!filtered.length && !!sourceFiles.length && (
-                    <p className="desktop-list-empty">没有匹配的文件</p>
-                  )}
-                  {!sourceFiles.length && fileView === "all" && (
-                    <p className="desktop-list-empty">仓库中还没有文件</p>
-                  )}
-                </>
+              {renderTree(tree, 0)}
+              {fileView === "changes" && !filtered.length && !!files.length && (
+                <p className="desktop-list-empty">没有匹配的文件</p>
               )}
             </div>
             <form
@@ -1714,7 +1766,7 @@ export function Worktree({
         openPreview={openPreview}
         openEditor={openEditor}
         editable={editable}
-        isChanged={isChanged}
+        hasChanges={(node) => changedUnder(node).length > 0}
       />
       {newFileOpen && (
         <Modal

@@ -175,6 +175,13 @@ func (r Runner) runOutput(ctx context.Context, dir string, auth *Auth, config []
 		base = append(base, "-c", setting)
 	}
 	env := CleanEnv()
+	if len(args) > 0 && args[0] == "check-ignore" {
+		for i, value := range env {
+			if value == "GIT_LITERAL_PATHSPECS=1" {
+				env[i] = "GIT_LITERAL_PATHSPECS=0"
+			}
+		}
+	}
 	for _, path := range r.TrustedDirectories {
 		base = append(base, "-c", "safe.directory="+filepath.ToSlash(path))
 	}
@@ -225,6 +232,12 @@ func (r Runner) runOutput(ctx context.Context, dir string, auth *Auth, config []
 			return "", ctx.Err()
 		}
 		if err != nil {
+			// check-ignore uses status 1 when no given path is ignored.
+			if len(args) > 0 && args[0] == "check-ignore" {
+				if status, ok := err.(*exec.ExitError); ok && status.ExitCode() == 1 && !stdout.Truncated() {
+					return out, nil
+				}
+			}
 			if attempt == 0 && strings.Contains(strings.ToLower(stderr.String()), "detected dubious ownership") {
 				trusted := r.safeDirectories(ctx)
 				if ctx.Err() != nil {

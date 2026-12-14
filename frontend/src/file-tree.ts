@@ -5,6 +5,8 @@ export type FileTreeNode = {
   path: string;
   isDir: boolean;
   file?: FileStatus;
+  hasChildren?: boolean;
+  ignored?: boolean;
   children: FileTreeNode[];
 };
 

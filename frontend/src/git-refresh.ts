@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { Task } from "./types";
 
-const workingQueries = ["status", "health", "files", "diff", "file-info", "file-text", "file-preview"];
+const workingQueries = ["status", "health", "files", "file-tree", "tree-count", "diff", "file-info", "file-text", "file-preview"];
 const branchQueries = ["status", "branches", "history"];
 
 export function refreshCheckoutQueries(client: QueryClient, checkoutId: string, groups: string[]) {
