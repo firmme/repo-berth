@@ -13,6 +13,7 @@ import (
 	"repo-berth/internal/provider"
 	"repo-berth/internal/store"
 	"repo-berth/internal/vault"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -240,7 +241,14 @@ func checkRoot(ctx context.Context, runner gitexec.Runner, c model.LocalCheckout
 	if err != nil {
 		return err
 	}
-	if root != c.Path {
+	// Imported paths are canonical, but older persisted records can retain the
+	// Windows drive/path letter case and forward-slash separators. Normalize
+	// lexically, not via symlink re-resolution, to preserve root-change checks.
+	expected := filepath.Clean(c.Path)
+	if runtime.GOOS == "windows" {
+		expected = strings.ToLower(expected)
+	}
+	if root != expected {
 		return model.Err("CHECKOUT_CHANGED", "仓库根目录已变化，请重新导入本地副本")
 	}
 	return nil

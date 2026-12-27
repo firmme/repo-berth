@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"repo-berth/internal/model"
+	"runtime"
+	"strings"
 
 	"testing"
 )
@@ -68,5 +71,29 @@ func TestRepositoryRunnerReadOnlyExistingPaths(t *testing.T) {
 		if _, err := runner.Remotes(context.Background(), path); err != nil {
 			t.Errorf("%s remotes: %v", filepath.Base(path), err)
 		}
+	}
+}
+
+func TestWindowsLegacyCheckoutPathCaseAndSeparators(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows path spelling compatibility")
+	}
+	s, _, _ := newTestService(t, &fakeProvider{})
+	id, _ := importTestRepository(t, s)
+	if err := s.change(func(st *model.State) error {
+		for i := range st.Checkouts {
+			if st.Checkouts[i].ID == id {
+				st.Checkouts[i].Path = strings.ToUpper(filepath.ToSlash(st.Checkouts[i].Path))
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GitStatus(id); err != nil {
+		t.Fatal("valid legacy path rejected", err)
+	}
+	if health, err := s.CheckoutHealth(id); err != nil || health.State != CheckoutOK {
+		t.Fatal(health, err)
 	}
 }

@@ -340,18 +340,17 @@ try {
     false,
   );
   await click(".repository-unit>button");
-  await click(".scope-picker-trigger");
   await until(
-    `document.querySelectorAll('.scope-picker-options [role="menuitemradio"]').length>=8`,
+    `document.querySelectorAll('.scope-picker [role="radio"]').length>=8`,
   );
   assert(
     await evaluate(
-      `Array.from(document.querySelectorAll('.scope-picker-options [role="menuitemradio"]')).every(b=>b.querySelector('svg,.account-avatar'))`,
+      `Array.from(document.querySelectorAll('.scope-picker [role="radio"]')).every(b=>b.querySelector('svg,.account-avatar'))`,
     ),
   );
   if (process.argv.includes("--online-avatars"))
     await until(
-      `Array.from(document.querySelectorAll('.scope-picker-options img')).length===2 && Array.from(document.querySelectorAll('.scope-picker-options img')).every(i=>i.complete&&i.naturalWidth>0)`,
+      `Array.from(document.querySelectorAll('.scope-picker img')).length===2 && Array.from(document.querySelectorAll('.scope-picker img')).every(i=>i.complete&&i.naturalWidth>0)`,
     );
   await capture("desktop-type-filter");
   await send("Emulation.setDeviceMetricsOverride", {
@@ -362,9 +361,9 @@ try {
   });
   assert(
     await evaluate(
-      `document.documentElement.scrollWidth<=innerWidth+1 && document.querySelector('.scope-picker-options').getBoundingClientRect().right<=innerWidth`,
+      `document.documentElement.scrollWidth<=innerWidth+1 && document.querySelector('.scope-picker').getBoundingClientRect().right<=innerWidth`,
     ),
-    "Type dropdown overflows narrow window",
+    "Scope picker overflows narrow window",
   );
   await capture("desktop-type-filter-390");
   await send("Emulation.setDeviceMetricsOverride", {
@@ -374,7 +373,7 @@ try {
     mobile: false,
   });
   await evaluate(
-    `Array.from(document.querySelectorAll('.scope-picker-options button')).find(b=>b.textContent==='全部仓库').click()`,
+    `Array.from(document.querySelectorAll('.scope-picker button')).find(b=>b.getAttribute('aria-label')==='全部仓库').click()`,
   );
   await until(`document.querySelectorAll('.repository-row').length===2`);
   await capture("desktop-repository-picker");

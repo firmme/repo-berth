@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"repo-berth/internal/model"
 	"repo-berth/internal/provider"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -88,7 +89,12 @@ func newTestService(t *testing.T, p *fakeProvider) (*Service, *fakeVault, string
 }
 func waitTask(t *testing.T, s *Service, id string) model.Task {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	wait := 5 * time.Second
+	if runtime.GOOS == "windows" {
+		// Windows spawning nested Git commands is measurably slower on native test hosts.
+		wait = 30 * time.Second
+	}
+	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) {
 		st, err := s.Snapshot()
 		if err != nil {
