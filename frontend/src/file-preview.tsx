@@ -289,16 +289,6 @@ export function FilePreviewPane({
           <FileQuestion size={16} />
         )}
         <strong>{path}</strong>
-        {info && (
-          <>
-            <span>{info.encoding}</span>
-            <span>{info.lineEnding === "None" ? "无换行" : info.lineEnding}</span>
-            <span>{formatBytes(info.size)}</span>
-            {info.previewKind === "text" && (
-              <span>{languageLabel(language)}</span>
-            )}
-          </>
-        )}
         <span className="editor-actions">
           {info?.editable && (
             <button onClick={onEdit}>
@@ -336,7 +326,7 @@ export function FilePreviewPane({
           <h2>{info.tooLarge ? "文件过大" : "不支持内置预览"}</h2>
           <p>
             {info.tooLarge
-              ? "文件超过 32 MiB，请使用默认应用打开。"
+              ? (info.previewKind === "text" ? "文本超过 2 MiB，请使用外部编辑器打开。" : "媒体超过 32 MiB，请使用默认应用打开。")
               : `${info.mimeType || "二进制文件"}，可以使用默认应用查看。`}
           </p>
           <div className="form-actions">
@@ -441,7 +431,6 @@ export function CommitMediaPreview({
         )}
         <strong>{info.path}</strong>
         <span>{info.mimeType}</span>
-        <span>{formatBytes(info.size)}</span>
       </div>
       {loading ? (
         <Loading />
@@ -449,7 +438,7 @@ export function CommitMediaPreview({
         <div className="desktop-preview-empty">
           <FileQuestion size={42} strokeWidth={1.3} />
           <h2>文件过大</h2>
-          <p>该媒体文件过大，无法在提交历史中内置预览。</p>
+          <p>历史媒体预览上限为 4 MiB。</p>
         </div>
       ) : error ? (
         <div className="desktop-preview-empty">

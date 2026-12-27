@@ -14,9 +14,6 @@ import {
   UsersRound,
   Terminal,
   FolderOpen,
-  Code2,
-  Download,
-  Pencil,
   RefreshCw,
   X,
 } from "lucide-react";
@@ -459,7 +456,6 @@ function CLIAccountModal({ account, st, execute, onClose }: { account: Account |
       <p>已连接 {st.accounts.find((a) => a.id === task.target)?.login || account?.login || "GitHub 账号"}，后续仓库操作使用这个账号的独立凭据。</p>
       <div className="form-actions"><button className="primary" onClick={() => void execute(async () => { await api("SyncRepositories", task.target); onClose(); })}>同步仓库</button></div>
     </> : <>
-      <p>通过官方 GitHub CLI 登录，或连接已登录的账号。无需手动复制 Token，可继续在 Repo Berth 中管理多个账号。</p>
       {account && <p>请选择 {account.login}，验证账号归属后才会替换原凭据。</p>}
       {accounts.isPending && <p role="status">正在读取 GitHub CLI 账号…</p>}
       {accounts.error && <ErrorNotice message={errorMessage(accounts.error)} />}
@@ -481,8 +477,8 @@ function CLIAccountModal({ account, st, execute, onClose }: { account: Account |
         {pending ? <button onClick={() => void execute(async () => { await api("CancelTask", taskID); setTaskID(""); })}>取消登录</button> : <button className="primary" disabled={busy} onClick={() => void connect("", true)}>在浏览器登录{account ? ` ${account.login}` : "另一个账号"}</button>}
         <button disabled={busy || pending} onClick={() => void accounts.refetch()}>刷新账号</button>
       </div>
-      <p className="muted">需要安装官方 GitHub CLI。浏览器登录会更新 CLI 的当前账号；Repo Berth 的仓库访问仍按各自绑定账号选择凭据。</p>
-      <a href="https://cli.github.com/" target="_blank" rel="noreferrer" onClick={(e) => { if (isDesktop) { e.preventDefault(); void execute(() => api("OpenGitHubPage", "cli")); } }}>获取官方 GitHub CLI <ExternalLink size={14} /></a>
+      <details><summary>安装与账号说明</summary><p className="muted">需要安装官方 GitHub CLI。浏览器登录会更新 CLI 的当前账号；Repo Berth 的仓库访问仍按各自绑定账号选择凭据。</p>
+      <a href="https://cli.github.com/" target="_blank" rel="noreferrer" onClick={(e) => { if (isDesktop) { e.preventDefault(); void execute(() => api("OpenGitHubPage", "cli")); } }}>获取官方 GitHub CLI <ExternalLink size={14} /></a></details>
     </>}
   </Modal>;
 }

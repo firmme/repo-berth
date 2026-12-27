@@ -16,17 +16,11 @@ func (s *Service) GitStatus(id string) (gitexec.Status, error) {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
-	return s.runner().Status(ctx, c.Path)
-}
-
-func (s *Service) GitFiles(id string) ([]gitexec.FileEntry, error) {
-	c, err := s.gitCheckout(id)
-	if err != nil {
-		return nil, err
+	runner := s.runner().WithLineEndings(ctx, c.Path)
+	if err := checkRoot(ctx, runner, c); err != nil {
+		return gitexec.Status{}, err
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
-	defer cancel()
-	return s.runner().Files(ctx, c.Path)
+	return runner.Status(ctx, c.Path)
 }
 
 type RemoteCheck struct {
@@ -108,31 +102,9 @@ func (s *Service) GitBranches(id string) ([]gitexec.Branch, error) {
 	return s.runner().Branches(s.ctx, c.Path)
 }
 func (s *Service) StageFile(id, file string, stage bool) error {
-	c, err := s.gitCheckout(id)
-	if err != nil {
-		return err
-	}
-	lock := s.workLock(c.Path)
-	if err := lock.Lock(s.ctx); err != nil {
-		return err
-	}
-	defer lock.Unlock()
-	if err = s.validateCheckout(c); err != nil {
-		return err
-	}
-	if err := s.runner().RequireIdle(s.ctx, c.Path); err != nil {
-		return err
-	}
-	if !stage {
-		return s.runner().Stage(s.ctx, c.Path, file, false)
-	}
-	return s.stageWithLineEndingNotice(c, []string{file}, func() error {
-		return s.runner().Stage(s.ctx, c.Path, file, true)
-	})
+	return s.StageFiles(id, []string{file}, stage)
 }
 
-// StageFiles applies a user's bulk selection under one checkout lock. The
-// individual runner preserves rename and unborn-branch behavior.
 func (s *Service) StageFiles(id string, files []string, stage bool) error {
 	c, err := s.gitCheckout(id)
 	if err != nil {
@@ -211,6 +183,15 @@ func (s *Service) SwitchBranch(id, name string, create bool) (string, error) {
 		if err := s.runner().RequireIdle(ctx, c.Path); err != nil {
 			return err
 		}
+		current, err := s.checkout(id)
+		if err != nil {
+			return err
+		}
+		if !create {
+			if err = checkTrackingRef(current, "refs/remotes/"+name); err != nil {
+				return err
+			}
+		}
 		return s.runner().Switch(ctx, c.Path, name, create)
 	})
 }
@@ -221,6 +202,9 @@ func (s *Service) GitNetwork(id, remote, operation string) (string, error) {
 	}
 	if operation != "fetch-merge" && operation != "fetch" && operation != "pull" && operation != "push" {
 		return "", model.Err("INVALID_OPERATION", "不支持的 Git 操作")
+	}
+	if operation != "fetch" && needsFetch(c, remote) {
+		return "", fetchRequired()
 	}
 	expectedBinding, expectedProfile, err := s.binding(id, remote)
 	if err != nil {
@@ -234,6 +218,14 @@ func (s *Service) GitNetwork(id, remote, operation string) (string, error) {
 		defer lock.Unlock()
 		if err = s.validateCheckout(c); err != nil {
 			return err
+		}
+		current, err := s.checkout(id)
+		if err != nil {
+			return err
+		}
+		refresh := needsFetch(current, remote)
+		if refresh && operation != "fetch" {
+			return fetchRequired()
 		}
 		if operation == "pull" {
 			if err := s.runner().RequireIdle(ctx, c.Path); err != nil {
@@ -297,8 +289,15 @@ func (s *Service) GitNetwork(id, remote, operation string) (string, error) {
 			return model.Err("REMOTE_CHANGED", "remote 地址与绑定时不同，请重新确认仓库身份绑定")
 		}
 		_ = s.updateTask(taskID, func(t *model.Task) { t.Progress = "使用账号 " + a.Login + " 执行 " + operation })
-		err = s.progressRunner(taskID).Network(ctx, c.Path, operation, remote, gitexec.Auth{URL: url, Login: a.Login, Token: token, Helper: helper})
+		op := operation
+		if refresh {
+			op = "refresh-tracking"
+		}
+		err = s.progressRunner(taskID).Network(ctx, c.Path, op, remote, gitexec.Auth{URL: url, Login: a.Login, Token: token, Helper: helper})
 		s.markAuthFailure(a.ID, err)
+		if err == nil && refresh {
+			return s.finishRemoteRefresh(id, remote, url)
+		}
 		return err
 	})
 }

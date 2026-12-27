@@ -105,3 +105,33 @@ func TestCommitBinaryDiffAndMediaPreview(t *testing.T) {
 		t.Fatalf("unexpected deleted binary diff: %+v", diff)
 	}
 }
+
+func TestHistoryLargeMediaDoesNotShowParent(t *testing.T) {
+	s, _, _ := newTestService(t, &fakeProvider{})
+	id, dir := importTestRepository(t, s)
+	file := "movie.mp4"
+	path := filepath.Join(dir, file)
+	if err := os.WriteFile(path, []byte("old"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	gitCommitAll(t, dir, "small")
+	if err := os.WriteFile(path, make([]byte, commitPreviewLimit+1), 0644); err != nil {
+		t.Fatal(err)
+	}
+	hash := gitCommitAll(t, dir, "large")
+	info, err := s.GitCommitFileInfo(id, hash, file)
+	if err != nil || !info.TooLarge || info.Size != commitPreviewLimit+1 {
+		t.Fatalf("info: %+v, %v", info, err)
+	}
+	if _, err := s.GitCommitFilePreview(id, hash, file); err == nil {
+		t.Fatal("unexpected media preview")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	hash = gitCommitAll(t, dir, "delete")
+	info, err = s.GitCommitFileInfo(id, hash, file)
+	if err != nil || !info.TooLarge || info.Size != commitPreviewLimit+1 {
+		t.Fatalf("deleted: %+v %v", info, err)
+	}
+}

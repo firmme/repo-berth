@@ -73,9 +73,10 @@ type LocalCheckout struct {
 	Remotes        []CheckoutRemote `json:"remotes"`
 }
 type CheckoutRemote struct {
-	PushURL string `json:"pushUrl,omitempty"`
-	Name    string `json:"name"`
-	URL     string `json:"url"`
+	NeedsFetch bool   `json:"needsFetch,omitempty"`
+	PushURL    string `json:"pushUrl,omitempty"`
+	Name       string `json:"name"`
+	URL        string `json:"url"`
 }
 type RepositoryBinding struct {
 	Automatic  bool   `json:"automatic,omitempty"`

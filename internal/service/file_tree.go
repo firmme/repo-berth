@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"repo-berth/internal/gitexec"
@@ -45,10 +46,23 @@ func (s *Service) GitTreeChildren(id, dir string, offset int, includeIgnored boo
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
 	defer cancel()
-	return workingTreeChildren(ctx, s.runner(), c.Path, dir, offset, includeIgnored)
+	return s.trees.children(ctx, s.runner(), c.Path, dir, offset, includeIgnored)
 }
 
-func workingTreeChildren(ctx context.Context, runner gitexec.Runner, base, dir string, offset int, includeIgnored bool) (WorkingTreePage, error) {
+type treeCache struct {
+	mu    sync.Mutex
+	pages map[string]directorySnapshot
+}
+type directorySnapshot struct {
+	entries       []os.DirEntry
+	tracked       map[string]bool
+	folder, index os.FileInfo
+	expires       time.Time
+}
+
+// Keep only paged directories. Ignore rules and nested repositories are checked
+// on every page, and the snapshot expires even on coarse timestamp filesystems.
+func (cache *treeCache) children(ctx context.Context, runner gitexec.Runner, base, dir string, offset int, includeIgnored bool) (WorkingTreePage, error) {
 	page := WorkingTreePage{Entries: []WorkingTreeChild{}, Next: -1}
 	if offset < 0 {
 		return page, model.Err("INVALID_PATH", "文件树页码无效")
@@ -73,24 +87,63 @@ func workingTreeChildren(ctx context.Context, runner gitexec.Runner, base, dir s
 	if err != nil {
 		return page, err
 	}
-	entries, err := handle.ReadDir(-1)
-	handle.Close()
+	defer handle.Close()
+	folder, err := handle.Stat()
 	if err != nil {
 		return page, err
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		a, b := entries[i], entries[j]
-		if a.IsDir() != b.IsDir() {
-			return a.IsDir()
+	var index os.FileInfo
+	if cache != nil {
+		if path, e := indexPath(ctx, runner, base); e == nil {
+			index, _ = os.Stat(path)
 		}
-		return strings.ToLower(a.Name()) < strings.ToLower(b.Name()) || (strings.EqualFold(a.Name(), b.Name()) && a.Name() < b.Name())
-	})
+	}
+	key := filepath.Join(base, rel)
+	var snap directorySnapshot
+	if cache != nil && index != nil {
+		cache.mu.Lock()
+		snap = cache.pages[key]
+		cache.mu.Unlock()
+	}
+	if snap.entries == nil || time.Now().After(snap.expires) || !sameStamp(folder, snap.folder) || !sameStamp(index, snap.index) {
+		entries, err := handle.ReadDir(-1)
+		if err != nil {
+			return page, err
+		}
+		sort.Slice(entries, func(i, j int) bool {
+			a, b := entries[i], entries[j]
+			if a.IsDir() != b.IsDir() {
+				return a.IsDir()
+			}
+			x, y := strings.ToLower(a.Name()), strings.ToLower(b.Name())
+			return x < y || x == y && a.Name() < b.Name()
+		})
+		if offset >= len(entries) {
+			return page, nil
+		}
+		tracked, err := runner.TreeTrackedChildren(ctx, base, dir)
+		if err != nil {
+			return page, err
+		}
+		snap = directorySnapshot{entries, tracked, folder, index, time.Now().Add(15 * time.Second)}
+		if cache != nil && index != nil && len(entries) > workingTreePageSize && len(entries) <= 50000 {
+			cache.mu.Lock()
+			if cache.pages == nil {
+				cache.pages = make(map[string]directorySnapshot)
+			}
+			if len(cache.pages) >= 8 {
+				for k := range cache.pages {
+					delete(cache.pages, k)
+					break
+				}
+			}
+			cache.pages[key] = snap
+			cache.mu.Unlock()
+		}
+	}
+	entries, tracked := snap.entries, snap.tracked
 	if offset >= len(entries) {
 		return page, nil
-	}
-	tracked, err := runner.TreeTrackedChildren(ctx, base, dir)
-	if err != nil {
-		return page, err
 	}
 	end := min(offset+workingTreePageSize, len(entries))
 	if end < len(entries) {
@@ -160,4 +213,20 @@ func workingTreeHasChild(root *os.Root, path string) bool {
 			return false
 		}
 	}
+}
+
+func sameStamp(a, b os.FileInfo) bool {
+	return a != nil && b != nil && os.SameFile(a, b) && a.ModTime().Equal(b.ModTime()) && a.Size() == b.Size()
+}
+func indexPath(ctx context.Context, runner gitexec.Runner, base string) (string, error) {
+	meta := filepath.Join(base, ".git")
+	if info, err := os.Lstat(meta); err == nil && info.IsDir() {
+		return filepath.Join(meta, "index"), nil
+	}
+	raw, err := runner.Run(ctx, base, nil, nil, "rev-parse", "--git-path", "index")
+	path := strings.TrimSuffix(raw, "\n")
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(base, path)
+	}
+	return path, err
 }

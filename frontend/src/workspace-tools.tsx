@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Check, Info, X } from "lucide-react";
 import { api, errorMessage } from "./api";
-import { Modal, Field, DirectoryField } from "./components";
+import { Modal, DirectoryField } from "./components";
 import type { State, Task } from "./types";
 import type { Execute } from "./catalog";
 export const taskNames: Record<string, string> = {

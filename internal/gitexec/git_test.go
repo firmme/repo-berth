@@ -339,7 +339,7 @@ func TestNetworkUsesExplicitNonForcedRefspec(t *testing.T) {
 			if !strings.Contains(joined, "HEAD:refs/heads/main") || strings.Contains(joined, "force") || strings.Contains(joined, "+") {
 				t.Fatalf("unsafe push arguments %q", args)
 			}
-		} else if !strings.Contains(joined, "--ff-only --no-rebase origin main") {
+		} else if !strings.Contains(joined, "merge --ff-only --no-overwrite-ignore --no-edit FETCH_HEAD") {
 			t.Fatalf("unsafe pull arguments %q", args)
 		}
 	}
@@ -562,5 +562,41 @@ func TestRemoteHeadRejectsChangedCredentialTarget(t *testing.T) {
 	_, err := (Runner{}).RemoteHead(context.Background(), path, "origin", &Auth{URL: "https://github.com/org/old.git", Login: "user", Token: "test"})
 	if err == nil || !strings.Contains(err.Error(), "REMOTE_CHANGED") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestSwitchAndPullProtectIgnoredFiles(t *testing.T) {
+	dir := initRepo(t)
+	runner := Runner{}
+	ctx := context.Background()
+	file := filepath.Join(dir, "local.cfg")
+	put := func(path, text string) {
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit := func(msg string) {
+		if err := runner.Commit(ctx, dir, msg, "Test", "test@example.test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(filepath.Join(dir, ".gitignore"), "local.cfg\n")
+	testGit(t, dir, "add", ".gitignore")
+	commit("ignore")
+	testGit(t, dir, "switch", "-c", "other")
+	put(file, "tracked")
+	testGit(t, dir, "add", "-f", "local.cfg")
+	commit("track")
+	testGit(t, dir, "switch", "main")
+	put(file, "local")
+	if err := runner.Switch(ctx, dir, "other", false); err == nil {
+		t.Fatal("overwrote ignored file")
+	}
+	testGit(t, dir, "fetch", ".", "other")
+	if err := runner.fastForward(ctx, dir, "refs/heads/main\n"); err == nil {
+		t.Fatal("merged over ignored file")
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "local" {
+		t.Fatalf("lost local file %q %v", data, err)
 	}
 }

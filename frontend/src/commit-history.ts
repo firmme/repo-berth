@@ -96,7 +96,7 @@ export function useCommitHistory(checkoutId: string, enabled: boolean, commitHas
       historyFileInfo.data?.previewKind === "unsupported",
   });
   return {
-    history, commit, commitDiff, commitDiffFiltered, historyFiles, historyRawFile,
+    history, commit, commitDiff, commitDiffFiltered, historyFiles,
     historyDisplayText, historyRawStats, historyIgnored, historyFileInfo, historyMedia, historyBinary,
   };
 }

@@ -10,10 +10,8 @@ import type {
   GitStatus,
   Commit,
   Branch,
-  FileEntry,
   WorkingTreePage,
   RemoteCheck,
-  LineEndingRisk,
   ThirdPartyNotices,
   WorkingFileInfo,
   WorkingFilePreview,
@@ -188,7 +186,6 @@ interface Methods {
   OpenCheckoutGitHub: (id: string, remote: string) => void;
   GitStatus: (id: string) => GitStatus;
   CheckoutHealth: (id: string) => CheckoutHealth;
-  GitFiles: (id: string) => FileEntry[];
   GitTreeChildren: (id: string, dir: string, offset: number, ignored: boolean) => WorkingTreePage;
   GitTreeCount: (id: string) => number;
   CheckRemoteUpdate: (id: string, remote: string) => RemoteCheck;
@@ -211,8 +208,6 @@ interface Methods {
     hash: string,
     file: string,
   ) => CommitBinaryDiff;
-  CheckLineEndingRisks: (id: string, files: string[]) => LineEndingRisk[];
-  FixLineEndings: (id: string, files: string[]) => void;
   GitBranches: (id: string) => Branch[];
   StageFile: (id: string, file: string, stage: boolean) => void;
   StageFiles: (id: string, files: string[], stage: boolean) => void;
@@ -222,6 +217,7 @@ interface Methods {
     request: RecoveryRequest,
     fingerprint: string,
   ) => void;
+  WorkingRevision: (id: string, file: string) => string;
   GitFileContent: (id: string, file: string) => string;
   ReadWorkingDocument: (
     id: string,

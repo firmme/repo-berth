@@ -17,6 +17,11 @@ func (s *Service) gitCheckout(id string) (model.LocalCheckout, error) {
 	if err == nil && c.PlainDirectory {
 		return c, model.Err("NOT_REPOSITORY", "普通目录不能执行 Git 操作，请先重新检测为 Git 仓库")
 	}
+	if err == nil {
+		if info, e := os.Lstat(filepath.Join(c.Path, ".git")); e != nil || !(info.IsDir() || info.Mode().IsRegular()) {
+			return c, model.Err("CHECKOUT_CHANGED", "仓库元数据已移动或损坏，请重新检测")
+		}
+	}
 	return c, err
 }
 

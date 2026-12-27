@@ -213,6 +213,8 @@ func main() {
 	if *debugPort > 0 && *debugPort < 65536 {
 		options.Windows.AdditionalBrowserArgs = []string{fmt.Sprintf("--remote-debugging-port=%d", *debugPort)}
 	}
+	guard := &closeGuard{}
+	options.ShouldQuit = guard.allow
 	app = application.New(options)
 	updaterReady = configureUpdater(app)
 	if runtime.GOOS == "darwin" {
@@ -227,6 +229,7 @@ func main() {
 	app.RegisterService(application.NewService(svc))
 	service.Attach(svc, desktop{app}, func(name string, data any) { app.Event.Emit(name, data) })
 	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{Title: "Repo Berth · 仓库工作台", Width: 1440, Height: 920, MinWidth: 900, MinHeight: 640, Frameless: runtime.GOOS == "windows", URL: "/"})
+	guard.attach(app, mainWindow)
 	protectMainWindowGeometry(mainWindow)
 	if updaterReady {
 		attachUpdateWindowPresentation(app, mainWindow)

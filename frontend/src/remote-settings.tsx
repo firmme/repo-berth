@@ -168,6 +168,9 @@ export function RemoteSettings({
                   }}
                 />
               </Field>
+              {mode === "edit" && address.trim() !== expected && (
+                <small>改址后需先 Fetch。新远端不存在的跟踪分支将被清理，本地分支保留。</small>
+              )}
               {!!matches.length && (
                 <div className="remote-results">
                   {matches.map((r) => (

@@ -20,6 +20,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { AccountsView, SettingsView } from "./settings";
 import { CloneForm } from "./repository";
+import { DocumentEditor } from "./document-editor";
 import { DirectoryField } from "./components";
 import { emptyState, type State, type Task } from "./types";
 import type { Execute } from "./App";
@@ -305,6 +306,7 @@ function mountRepository(
     if (method === "Snapshot") return structuredClone(state);
     if (method === "GitVersion") return "git version 2.49.0";
     if (method === "GitStatus") return gitStatus(args[0]);
+    if (method === "WorkingRevision") return "revision";
     return extra(method, ...args);
   });
   useUI.getState().set({ selected: state.repositories[0]?.id || state.checkouts[0].id });
@@ -653,7 +655,7 @@ describe("multiple local copies", () => {
     const user = userEvent.setup();
     const copy = state.checkouts[0];
     copy.remotes = [];
-    mountRepository(state, undefined, (method, id, op, name, _old, url) => {
+    mountRepository(state, undefined, (method, _id, op, name, _old, url) => {
       if (method !== "ChangeRemote") return;
       copy.remotes = op === "remove" ? [] : [{ name, url }];
       copy.repositoryId = op === "remove" ? "" : "shared";
@@ -820,6 +822,58 @@ describe("multiple local copies", () => {
     expect(screen.getByRole<HTMLButtonElement>("tab", { name: "变更" }).disabled).toBe(false);
     await user.click(screen.getByRole("button", { name: "管理账号授权" }));
     expect(screen.getByRole("dialog", { name: "账号与身份" })).toBeTruthy();
+  });
+  it("shows each side of a partial stage and refreshes the visible diff on focus", async () => {
+    const state = multiState();
+    const user = userEvent.setup();
+    mountRepository(state, () => ({
+      branch: "main", upstream: "", ahead: 0, behind: 0, detached: false,
+      remotes: state.checkouts[0].remotes,
+      files: [{ path: "partial.txt", index: "M", worktree: "M" }],
+    }), (method, _id, path) => {
+      if (method === "GitDiff") return "test changes";
+      if (method === "InspectWorkingFile") return { path, previewKind: "text", editable: true };
+    });
+    const checkbox = await screen.findByRole<HTMLInputElement>("checkbox", {name:"暂存剩余修改 partial.txt"});
+    expect(checkbox.indeterminate).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("将全部变更加入提交").indeterminate).toBe(true);
+    await user.click(screen.getByText("partial.txt"));
+    await waitFor(() => expect(mocks.api).toHaveBeenCalledWith("GitDiff", "checkout", "partial.txt", false));
+    await user.click(screen.getByRole("button", {name:"已暂存"}));
+    await waitFor(() => expect(mocks.api).toHaveBeenCalledWith("GitDiff", "checkout", "partial.txt", true));
+    mocks.api.mockClear();
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(mocks.api).toHaveBeenCalledWith("GitDiff", "checkout", "partial.txt", true));
+    expect(mocks.api.mock.calls.some(([name])=>name==="StageFile")).toBe(false);
+  });
+  it("previews untracked files directly", async () => {
+    const state = multiState();
+    const user = userEvent.setup();
+    mountRepository(state, () => ({
+      branch: "main", upstream: "", ahead: 0, behind: 0, detached: false,
+      remotes: state.checkouts[0].remotes,
+      files: [{ path: "new.txt", index: "?", worktree: "?" }],
+    }), (method, _id, path) => {
+      if (method === "GitFileContent") return "preview";
+      if (method === "InspectWorkingFile") return { path, previewKind: "text", editable: true };
+    });
+    await user.click(await screen.findByText("new.txt"));
+    await waitFor(() => expect(mocks.api).toHaveBeenCalledWith("GitFileContent","checkout","new.txt"));
+    expect(mocks.api.mock.calls.some(([name])=>name==="StageFile"||name==="GitDiff")).toBe(false);
+  });
+  it("requires a fresh fetch after reopening a checkout with a changed remote", async () => {
+    const state = multiState();
+    state.checkouts[0].remotes[0].needsFetch = true;
+    const user = userEvent.setup();
+    mountRepository(state, () => ({
+      branch: "main", upstream: "origin/main", ahead: 2, behind: 0, detached: false,
+      remotes: state.checkouts[0].remotes, files: [],
+    }));
+    await screen.findByText("地址已变更，请先 Fetch");
+    await user.click(screen.getByRole("button", {name:"更多远端操作"}));
+    for (const name of ["Pull","Push"]) expect(screen.getByRole<HTMLButtonElement>("button",{name}).disabled).toBe(true);
+    await user.click(screen.getByRole("button",{name:"Fetch"}));
+    expect(mocks.api).toHaveBeenCalledWith("GitNetwork","checkout","origin","fetch");
   });
   it("isolates selected diffs and preserves separate commit drafts when switching copies", async () => {
     const state = multiState();
@@ -1399,4 +1453,21 @@ describe("task center notifications", () => {
     expect(screen.getByRole("button", { name: "任务中心" })).toBeTruthy();
     expect(within(drawer).getByText("Push")).toBeTruthy();
   });
+});
+
+it("bounds syntax highlighting and preserves the full editable text", () => {
+  const text = Array.from({length: 5000}, (_, i) => "line " + i).join("\n");
+  const props = {
+    editing: "large.txt", editorText: text, editorLanguage: "plaintext" as const,
+    editStats: {additions:0, deletions:0}, dirty: false, editorLoading: false,
+    editorSaving: false, editorError: "", readOnly: false,
+    setEditorText: vi.fn(), closeEditor: vi.fn(), saveEditor: vi.fn(),
+  };
+  const {container,rerender} = render(<DocumentEditor {...props} wordWrap={false} />);
+  const visible = container.querySelectorAll(".editor-line");
+  expect(visible.length).toBeGreaterThan(0);
+  expect(visible.length).toBeLessThan(100);
+  rerender(<DocumentEditor {...props} wordWrap />);
+  expect(container.querySelectorAll(".editor-line")).toHaveLength(0);
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(text);
 });

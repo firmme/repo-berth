@@ -1,3 +1,4 @@
+import { usePendingEdit } from "./close-guard";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage } from "./api";
@@ -327,6 +328,15 @@ function Editor({
   const [edit, write] = useState<string>();
   const [index, move] = useState(0);
   const text = edit ?? d?.content?.replace(/\r\n?/g, "\n") ?? "";
+  usePendingEdit(edit !== undefined, {
+    path: file, busy, conflict: true,
+    save: async () => {
+      await api("ResolveConflict", id, file, d!.version, "draft", text);
+      dirty.current = false;
+      write(undefined);
+      await q.refetch();
+    },
+  });
   const hunks = blocks(text);
   const n = Math.min(index, hunks.length - 1);
   const h = hunks[n];

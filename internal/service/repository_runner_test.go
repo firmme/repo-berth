@@ -5,41 +5,45 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"repo-berth/internal/gitexec"
+
 	"testing"
 )
 
-func TestRepositoryRunnerUsesConcreteRootsWithoutSeparateConfirmation(t *testing.T) {
+func TestManagedRepositoryDoesNotImplicitlyGrantTrust(t *testing.T) {
 	s, _, _ := newTestService(t, &fakeProvider{})
-	id, path := importTestRepository(t, s)
-	canonical, _ := gitexec.Canonical(path)
-	nested := filepath.Join(path, "nested", "folder")
-	if err := os.MkdirAll(nested, 0700); err != nil {
+	_, path := importTestRepository(t, s)
+	if paths := s.runner().TrustedDirectories; len(paths) != 0 {
+		t.Fatal("implicit trust", paths)
+	}
+	if _, err := s.runner().Root(context.Background(), path); err != nil {
 		t.Fatal(err)
 	}
-	runner := s.repositoryRunner(nested)
-	found := false
-	for _, p := range runner.TrustedDirectories {
-		if p == canonical {
-			found = true
-		}
-		if p == filepath.Dir(canonical) || p == "*" {
-			t.Fatal("trust scope expanded")
-		}
-	}
-	if !found {
-		t.Fatal("selected root missing")
-	}
-	if root, err := runner.Root(context.Background(), nested); err != nil || root != canonical {
-		t.Fatalf("nested import root %s %v", root, err)
-	}
-	if err := s.ForgetCheckout(id); err != nil {
+}
+
+func TestNestedCheckoutCannotFallBackToParent(t *testing.T) {
+	s, _, _ := newTestService(t, &fakeProvider{})
+	_, parent := importTestRepository(t, s)
+	child := filepath.Join(parent, "nested")
+	if err := os.Mkdir(child, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range s.runner().TrustedDirectories {
-		if p == canonical {
-			t.Fatal("forgotten checkout retained")
-		}
+	treeGit(t, child, "init")
+	id, err := s.ImportCheckout(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := s.checkout(id)
+	if err = os.RemoveAll(filepath.Join(child, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if s.validateCheckout(c) == nil {
+		t.Fatal("accepted parent after taking lock")
+	}
+	if _, err = s.GitStatus(id); err == nil {
+		t.Fatal("displayed parent status")
+	}
+	if _, err = s.SwitchBranch(id, "other", true); err == nil {
+		t.Fatal("switched parent")
 	}
 }
 
@@ -56,7 +60,7 @@ func TestRepositoryRunnerReadOnlyExistingPaths(t *testing.T) {
 	}
 	s, _, _ := newTestService(t, &fakeProvider{})
 	for _, path := range paths {
-		runner := s.repositoryRunner(path)
+		runner := s.runner()
 		if _, err := runner.Root(context.Background(), path); err != nil {
 			t.Errorf("%s root: %v", filepath.Base(path), err)
 			continue

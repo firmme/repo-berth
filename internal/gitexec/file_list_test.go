@@ -32,7 +32,7 @@ func TestFileListWriterHandlesChunkedRawPaths(t *testing.T) {
 	}
 }
 
-func TestFilesStreamsIndexLargerThanCommandOutputCap(t *testing.T) {
+func TestTreeStreamsIndexLargerThanCommandOutputCap(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires real Git with a large synthetic index")
 	}
@@ -66,15 +66,8 @@ func TestFilesStreamsIndexLargerThanCommandOutputCap(t *testing.T) {
 	if _, err := r.Run(ctx, path, nil, nil, "ls-files", "-z"); !errors.As(err, &appError) || appError.Code != "OUTPUT_LIMIT" {
 		t.Fatalf("ordinary Git output limit must stay active, got %v", err)
 	}
-	files, err := r.Files(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(files) != count+3 {
-		t.Fatalf("file count %d, want %d", len(files), count+3)
-	}
-	last := FileEntry{Path: fmt.Sprintf("%s-%05d", stem, count-1), Tracked: true}
-	if files[count-1] != last || files[count+1] != (FileEntry{Path: "extra.txt"}) || files[count+2] != (FileEntry{Path: "extra.ignored", Ignored: true}) {
-		t.Fatalf("unexpected boundary entries: %+v", files[count-1:])
+	names, err := r.TreeTrackedChildren(ctx, path, "")
+	if err != nil || len(names) != count || !names[fmt.Sprintf("%s-%05d", stem, count-1)] || names["extra.txt"] {
+		t.Fatalf("streamed %d entries: %v", len(names), err)
 	}
 }

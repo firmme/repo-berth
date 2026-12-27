@@ -67,6 +67,13 @@ func TestMergeResolutionAndAbort(t *testing.T) {
 		if e != nil || d.Base != "base\n" || d.Theirs != "topic\n" {
 			t.Fatalf("%+v %v", d, e)
 		}
+		if e = s.ResolveConflict(id, file, d.Version, "draft", d.Content+"notes"); e != nil {
+			t.Fatal(e)
+		}
+		draft, e := s.ReadConflict(id, file)
+		if e != nil || !strings.HasSuffix(draft.Content, "notes") || !draft.HasTheirs {
+			t.Fatal("draft incorrectly staged", e)
+		}
 		write("external\r\n")
 		if e = s.ResolveConflict(id, file, d.Version, "edit", "merged"); e == nil {
 			t.Fatal("stale write")

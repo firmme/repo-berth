@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import {
-  Check,
   ChevronRight,
   ClipboardPaste,
   Copy,
@@ -148,65 +147,6 @@ export function FileContextMenu({
                     停止跟踪
                   </button>
                 )}
-              {menu.node.path && <div className="context-separator" />}
-              {menu.node.path && (
-                <>
-                  <ContextSubmenu label="复制">
-                    <button
-                      onClick={() => {
-                        void navigator.clipboard.writeText(menu.node.path);
-                        setMenu(undefined);
-                      }}
-                    >
-                      <Copy size={14} />
-                      复制相对路径
-                    </button>
-                    <button
-                      onClick={() => {
-                        void navigator.clipboard.writeText(
-                          absoluteWorkingPath(rootPath, menu.node.path),
-                        );
-                        setMenu(undefined);
-                      }}
-                    >
-                      <Copy size={14} />
-                      复制绝对路径
-                    </button>
-                    <button
-                      onClick={() => {
-                        void navigator.clipboard.writeText(menu.node.name);
-                        setMenu(undefined);
-                      }}
-                    >
-                      <Copy size={14} />
-                      复制名称
-                    </button>
-                    <button onClick={() => copyEntry(menu.node, false)}>
-                      <Copy size={14} />
-                      复制到剪贴板
-                    </button>
-                    <button onClick={() => copyEntry(menu.node, true)}>
-                      <Scissors size={14} />
-                      剪切
-                    </button>
-                  </ContextSubmenu>
-                  <button
-                    onClick={() => {
-                      setRenameTarget(menu.node);
-                      setRenameName(menu.node.name);
-                      setRenameError("");
-                      setMenu(undefined);
-                    }}
-                  >
-                    <Pencil size={14} />
-                    重命名…
-                  </button>
-                  <button onClick={() => removeEntry(menu.node)}>
-                    <Trash2 size={14} />
-                    删除…
-                  </button>
-                </>
-              )}
             </>
           ) : (
             <>
@@ -283,7 +223,11 @@ export function FileContextMenu({
                   停止跟踪
                 </button>
               )}
-              <div className="context-separator" />
+            </>
+          )}
+          {menu.node.path && <div className="context-separator" />}
+          {menu.node.path && (
+            <>
               <ContextSubmenu label="复制">
                 <button
                   onClick={() => {
@@ -312,7 +256,7 @@ export function FileContextMenu({
                   }}
                 >
                   <Copy size={14} />
-                  复制文件名
+                  {menu.node.isDir ? "复制名称" : "复制文件名"}
                 </button>
                 <button onClick={() => copyEntry(menu.node, false)}>
                   <Copy size={14} />

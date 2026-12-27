@@ -54,3 +54,22 @@ func (r Runner) lineEndingConfig(ctx context.Context, dir string) []string {
 	}
 	return result
 }
+
+// A copy scoped to one operation, so changing Git settings affects the next refresh.
+type endingPolicy struct {
+	dir    string
+	values []string
+}
+
+func (r Runner) WithLineEndings(ctx context.Context, dir string) Runner {
+	if r.policy == nil || r.policy.dir != dir {
+		r.policy = &endingPolicy{dir, r.lineEndingConfig(ctx, dir)}
+	}
+	return r
+}
+func (r Runner) effectiveEndings(ctx context.Context, dir string) []string {
+	if r.policy != nil && r.policy.dir == dir {
+		return r.policy.values
+	}
+	return r.lineEndingConfig(ctx, dir)
+}

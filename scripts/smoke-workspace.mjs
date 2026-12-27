@@ -511,7 +511,7 @@ try {
     ).trim(),
     "Personal Name <personal@example.test>",
   );
-  await click(".desktop-tabs button:nth-child(2)");
+  await click(".desktop-tabs button:last-child");
   await until(
     `document.querySelectorAll('.desktop-history-list>button').length===2`,
   );

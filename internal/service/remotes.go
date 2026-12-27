@@ -44,14 +44,7 @@ func (s *Service) ChangeRemote(id, operation, name, expected, address string) er
 	if err = s.validateCheckout(c); err != nil {
 		return err
 	}
-	runner := s.repositoryRunner(c.Path)
-	root, err := runner.Root(ctx, c.Path)
-	if err != nil {
-		return err
-	}
-	if root != c.Path {
-		return model.Err("CHECKOUT_CHANGED", "仓库根目录已变化，请重新导入")
-	}
+	runner := s.runner()
 	current, err := runner.Remotes(ctx, c.Path)
 	if err != nil {
 		return err
@@ -139,7 +132,7 @@ func (s *Service) ChangeRemote(id, operation, name, expected, address string) er
 			if checkout.ID != id {
 				continue
 			}
-			checkout.Remotes = rs
+			checkout.Remotes = reconcileRemotes(checkout.Remotes, rs)
 			checkout.RepositoryID = ""
 			st.Bindings = slices.DeleteFunc(st.Bindings, func(b model.RepositoryBinding) bool {
 				return b.CheckoutID == id && b.Remote == name && (operation != "edit" || remoteKey(b.RemoteURL) != remoteKey(target))
@@ -159,4 +152,53 @@ func (s *Service) ChangeRemote(id, operation, name, expected, address string) er
 		return partial
 	}
 	return nil
+}
+
+// A refresh of the catalog must not clear the guard for an edited remote.
+func reconcileRemotes(old, next []model.CheckoutRemote) []model.CheckoutRemote {
+	for i, r := range next {
+		for _, prev := range old {
+			if prev.Name == r.Name {
+				next[i].NeedsFetch = prev.NeedsFetch || prev.URL != r.URL
+				break
+			}
+		}
+	}
+	return next
+}
+func needsFetch(c model.LocalCheckout, name string) bool {
+	for _, r := range c.Remotes {
+		if r.Name == name {
+			return r.NeedsFetch
+		}
+	}
+	return false
+}
+func checkTrackingRef(c model.LocalCheckout, ref string) error {
+	for _, r := range c.Remotes {
+		if r.NeedsFetch && strings.HasPrefix(ref, "refs/remotes/"+r.Name+"/") {
+			return fetchRequired()
+		}
+	}
+	return nil
+}
+func fetchRequired() error {
+	return model.Err("FETCH_REQUIRED", "远端地址已变更，请先 Fetch 刷新跟踪分支")
+}
+func (s *Service) finishRemoteRefresh(id, name, url string) error {
+	return s.change(func(st *model.State) error {
+		for i := range st.Checkouts {
+			c := &st.Checkouts[i]
+			if c.ID != id {
+				continue
+			}
+			for j, r := range c.Remotes {
+				if r.Name == name && r.URL == url {
+					c.Remotes[j].NeedsFetch = false
+					return nil
+				}
+			}
+		}
+		return model.Err("REMOTE_CHANGED", "远端已变化，请刷新重试")
+	})
 }

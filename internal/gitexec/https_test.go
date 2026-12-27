@@ -217,8 +217,12 @@ func TestHTTPSDualAccountTransport(t *testing.T) {
 				if localHead == remoteHead {
 					t.Fatal("fixture did not create new remote commit")
 				}
-				if err := runner.Network(ctx, path, "fetch", "origin", auth); err != nil {
+				testGit(t, path, "update-ref", "refs/remotes/origin/stale", localHead)
+				if err := runner.Network(ctx, path, "refresh-tracking", "origin", auth); err != nil {
 					t.Fatal(err)
+				}
+				if stale := testGit(t, path, "for-each-ref", "refs/remotes/origin/stale"); stale != "" {
+					t.Fatalf("stale tracking ref: %s", stale)
 				}
 				if got := testGit(t, path, "rev-parse", "HEAD"); got != localHead {
 					t.Fatal("fetch changed local HEAD")

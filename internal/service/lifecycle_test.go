@@ -20,6 +20,7 @@ import (
 func TestCancelledBranchDoesNotWaitForRepositoryLock(t *testing.T) {
 	s, _, _ := newTestService(t, &fakeProvider{})
 	path := t.TempDir()
+	treeGit(t, path, "init")
 	if err := s.change(func(st *model.State) error {
 		st.Checkouts = append(st.Checkouts, model.LocalCheckout{ID: "checkout", Path: path})
 		return nil

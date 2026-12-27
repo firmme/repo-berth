@@ -38,22 +38,32 @@ type indexedLineEndings struct {
 }
 
 func (s *Service) indexedLineEndings(path string, files []string) (map[string]indexedLineEndings, error) {
-	args := append([]string{"ls-files", "--stage", "--eol", "-z", "--"}, files...)
-	raw, err := s.runner().Run(s.ctx, path, nil, nil, args...)
-	if err != nil {
-		return nil, err
-	}
+	// ls-files has no pathspec-from-file. Bound both Windows argv and output per batch.
+	runner := s.runner().WithLineEndings(s.ctx, path)
 	result := map[string]indexedLineEndings{}
-	for _, row := range strings.Split(raw, "\x00") {
-		cols := strings.SplitN(row, "\t", 3)
-		if len(cols) != 3 {
-			continue
+	for len(files) > 0 {
+		n, size := 0, 0
+		for n < len(files) && (size+len(files[n])+3 < 12000 || n == 0) {
+			size += len(files[n]) + 3
+			n++
 		}
-		entry, eol := strings.Fields(cols[0]), strings.Fields(cols[1])
-		if len(entry) != 3 || entry[2] != "0" || len(eol) < 2 {
-			continue
+		args := append([]string{"ls-files", "--stage", "--eol", "-z", "--"}, files[:n]...)
+		raw, err := runner.Run(s.ctx, path, nil, nil, args...)
+		if err != nil {
+			return nil, err
 		}
-		result[cols[2]] = indexedLineEndings{entry[1], strings.TrimPrefix(eol[0], "i/"), strings.TrimPrefix(eol[1], "w/")}
+		files = files[n:]
+		for _, row := range strings.Split(raw, "\x00") {
+			cols := strings.SplitN(row, "\t", 3)
+			if len(cols) != 3 {
+				continue
+			}
+			entry, eol := strings.Fields(cols[0]), strings.Fields(cols[1])
+			if len(entry) != 3 || entry[2] != "0" || len(eol) < 2 {
+				continue
+			}
+			result[cols[2]] = indexedLineEndings{entry[1], strings.TrimPrefix(eol[0], "i/"), strings.TrimPrefix(eol[1], "w/")}
+		}
 	}
 	return result, nil
 }

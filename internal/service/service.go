@@ -25,6 +25,7 @@ type Desktop interface {
 	OpenTerminal(string, string) error
 }
 type Service struct {
+	trees                 treeCache
 	mu                    sync.Mutex
 	state                 model.State
 	store                 *store.Store
@@ -179,13 +180,7 @@ func (s *Service) change(fn func(*model.State) error) error {
 func (s *Service) runner() gitexec.Runner {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	paths := []string{}
-	for _, c := range s.state.Checkouts {
-		if !c.PlainDirectory {
-			paths = append(paths, c.Path)
-		}
-	}
-	return gitexec.Runner{Binary: s.state.Settings.GitPath, TrustedDirectories: paths}
+	return gitexec.Runner{Binary: s.state.Settings.GitPath}
 }
 func accountIdentity(a model.Account) string {
 	return fmt.Sprintf("%s:%s:%d", a.Provider, a.Host, a.UserID)
@@ -219,6 +214,7 @@ func (s *Service) checkout(id string) (model.LocalCheckout, error) {
 	defer s.mu.Unlock()
 	for _, c := range s.state.Checkouts {
 		if c.ID == id {
+			c.Remotes = append([]model.CheckoutRemote(nil), c.Remotes...)
 			return c, nil
 		}
 	}
@@ -234,6 +230,18 @@ func (s *Service) validateCheckout(expected model.LocalCheckout) error {
 	}
 	if current.PlainDirectory {
 		return model.Err("NOT_REPOSITORY", "普通目录不能执行 Git 操作")
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
+	defer cancel()
+	return checkRoot(ctx, s.runner(), current)
+}
+func checkRoot(ctx context.Context, runner gitexec.Runner, c model.LocalCheckout) error {
+	root, err := runner.Root(ctx, c.Path)
+	if err != nil {
+		return err
+	}
+	if root != c.Path {
+		return model.Err("CHECKOUT_CHANGED", "仓库根目录已变化，请重新导入本地副本")
 	}
 	return nil
 }

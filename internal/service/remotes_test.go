@@ -85,3 +85,38 @@ func TestChangeRemoteBlocksRewritesBeforeWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestEditedRemoteRequiresFreshTracking(t *testing.T) {
+	s, id, _ := shareFixture(t, nil, false)
+	const first = "https://github.com/org/first.git"
+	const second = "https://github.com/org/second.git"
+	if err := s.ChangeRemote(id, "add", "origin", "", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ChangeRemote(id, "edit", "origin", first, second); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := s.checkout(id)
+	if _, err := s.ImportCheckout(c.Path); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.store.Load()
+	if err != nil || !needsFetch(st.Checkouts[0], "origin") {
+		t.Fatal("guard lost", err)
+	}
+	for _, op := range []string{"push", "pull", "fetch-merge"} {
+		if _, err := s.GitNetwork(id, "origin", op); err == nil || err.Error() != fetchRequired().Error() {
+			t.Fatal(op, err)
+		}
+	}
+	if err := s.finishRemoteRefresh(id, "origin", first); err == nil {
+		t.Fatal("accepted stale fetch")
+	}
+	if err := s.finishRemoteRefresh(id, "origin", second); err != nil {
+		t.Fatal(err)
+	}
+	c, _ = s.checkout(id)
+	if needsFetch(c, "origin") {
+		t.Fatal("did not unlock")
+	}
+}

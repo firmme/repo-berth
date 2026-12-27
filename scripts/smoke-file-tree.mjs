@@ -65,7 +65,7 @@ try {
   const containsFile=(path)=>evalJS("Array.from(document.querySelectorAll('.tree-file .file-name')).some(e=>e.title==="+JSON.stringify(path)+")");
   await until(()=>click("document.querySelector('.repository-unit > button')"),"repository picker");
   await until(()=>click("Array.from(document.querySelectorAll('.repository-row')).find(e=>/gdesk/i.test(e.textContent))"),"GDesk repository");
-  await until(()=>click("Array.from(document.querySelectorAll('.file-view-toggle button')).find(e=>e.textContent.trim()==='全部')"),"All Files tab");
+  await until(()=>click("Array.from(document.querySelectorAll('.desktop-tabs button')).find(e=>e.textContent.trim()==='文件')"),"All Files tab");
   await until(()=>evalJS("Boolean("+folder("apps")+")"),"root entries");
   assert.equal(await evalJS("Boolean("+folder("target")+")"),false,"ignored output in default tree");
   assert.equal(await evalJS("Boolean("+folder("apps/server")+")"),false,"initial open loaded children eagerly");

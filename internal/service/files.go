@@ -1,12 +1,15 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"repo-berth/internal/gitexec"
 	"repo-berth/internal/model"
@@ -373,4 +376,31 @@ func (s *Service) ForceTrackFile(id, file string) error {
 		_, err := s.runner().Run(s.ctx, c.Path, nil, nil, "add", "-f", "--", file)
 		return err
 	})
+}
+
+// Poll only the visible document. An unchanged path or line count is not proof
+// that the working file or the staged version is unchanged.
+func (s *Service) WorkingRevision(id, file string) (string, error) {
+	c, err := s.gitCheckout(id)
+	if err != nil {
+		return "", err
+	}
+	root, name, err := openWorkingFilePath(c.Path, file)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	defer cancel()
+	path, err := indexPath(ctx, s.runner(), c.Path)
+	if err != nil {
+		return "", err
+	}
+	stamp := func(f os.FileInfo, err error) string {
+		if err != nil {
+			return "missing"
+		}
+		return fmt.Sprintf("%d/%d/%d", f.ModTime().UnixNano(), f.Size(), f.Mode())
+	}
+	return stamp(root.Lstat(name)) + "|" + stamp(os.Stat(path)), nil
 }

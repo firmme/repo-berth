@@ -580,7 +580,7 @@
 }
 .desktop-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1.25fr 1fr 1fr;
   background: var(--pane-emphasis);
   height: 36px;
   flex: none;
@@ -592,7 +592,7 @@
   border-radius: 0;
   justify-content: center;
   border-bottom: 3px solid transparent;
-  padding: 5px 12px;
+  padding: 5px 4px;
   font-size: 13px;
 }
 .desktop-tabs button + button {
@@ -1135,25 +1135,7 @@
   color: #57606a;
   margin: 0;
 }
-.empty-commit {
-  margin-top: auto;
-  display: grid;
-  gap: 8px;
-  padding: 10px;
-  border-top: 1px solid var(--soft-border);
-}
-.empty-commit input,
-.empty-commit textarea {
-  background: white;
-  width: 100%;
-  padding: 7px 8px;
-  border: 1px solid #afb8c1;
-  min-height: 30px;
-}
-.empty-commit textarea {
-  height: 90px;
-  resize: none;
-}
+.desktop-workspace.no-repository { grid-template-columns: minmax(0, 1fr); }
 .desktop-fatal {
   flex: 1;
   display: flex;

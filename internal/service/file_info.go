@@ -140,7 +140,7 @@ func encodeText(text, encoding, lineEnding string) ([]byte, error) {
 	}
 }
 
-func previewKind(path string, data []byte, binaryFile bool) string {
+func previewKind(path string, binaryFile bool) string {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".svg", ".avif":
 		return "image"
@@ -151,9 +151,6 @@ func previewKind(path string, data []byte, binaryFile bool) string {
 	}
 	if binaryFile {
 		return "unsupported"
-	}
-	if len(data) == 0 {
-		return "text"
 	}
 	return "text"
 }
@@ -171,13 +168,18 @@ func buildFileInfo(path string, size int64, data []byte) WorkingFileInfo {
 	if !binaryFile {
 		result.LineEnding = detectLineEnding(text)
 	}
-	result.PreviewKind = previewKind(path, data, binaryFile)
+	result.PreviewKind = previewKind(path, binaryFile)
 	result.MIMEType = mime.TypeByExtension(strings.ToLower(filepath.Ext(path)))
 	if result.MIMEType == "" {
 		result.MIMEType = http.DetectContentType(data)
 	}
 	result.Editable = !binaryFile && size <= maxEditableFile
-	result.TooLarge = size > maxEditableFile
+	limit := int64(maxEditableFile)
+	switch result.PreviewKind {
+	case "image", "audio", "video":
+		limit = maxPreviewFile
+	}
+	result.TooLarge = size > limit
 	return result
 }
 
@@ -303,8 +305,11 @@ func (s *Service) SetWorkingFileFormat(id, file, encoding, lineEnding string) er
 	if bytes.Equal(raw, payload) {
 		return nil
 	}
-	if err := root.WriteFile(name, payload, 0o644); err != nil {
-		return model.Err("WRITE_FAILED", "无法保存文件，请检查权限")
+	if len(payload) > maxEditableFile {
+		return model.Err("FILE_TOO_LARGE", "转换后文件超过 2 MiB")
+	}
+	if err := replaceWorkingDocument(root, name, payload, documentVersion(raw)); err != nil {
+		return err
 	}
 	if previous := detectLineEnding(text); previous != lineEnding && previous != "None" {
 		return s.recordLineEndingNotice(c.ID, []string{file + "：" + previous + " → " + lineEnding + "（切换文件格式）"})

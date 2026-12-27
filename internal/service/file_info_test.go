@@ -152,3 +152,14 @@ func TestWorkingPathOperations(t *testing.T) {
 		t.Fatalf("docs was not deleted: %v", err)
 	}
 }
+
+func TestSeparateMediaAndTextLimits(t *testing.T) {
+	for _, path := range []string{"photo.jpg", "voice.mp3", "movie.mp4"} {
+		if buildFileInfo(path, 3<<20, nil).TooLarge || !buildFileInfo(path, maxPreviewFile+1, nil).TooLarge {
+			t.Fatal(path)
+		}
+	}
+	if !buildFileInfo("notes.txt", 3<<20, nil).TooLarge {
+		t.Fatal("oversize text")
+	}
+}

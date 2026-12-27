@@ -26,6 +26,9 @@ func (s *Service) PreviewMerge(id, ref string) (MergePlan, error) {
 	if e != nil {
 		return MergePlan{}, e
 	}
+	if e := checkTrackingRef(c, ref); e != nil {
+		return MergePlan{}, e
+	}
 	return s.mergePlan(s.ctx, c.Path, ref)
 }
 func (s *Service) mergePlan(ctx context.Context, path, ref string) (MergePlan, error) {
@@ -97,6 +100,13 @@ func (s *Service) StartMerge(id, remote string, plan MergePlan) (string, error) 
 		}
 		defer lock.Unlock()
 		if e := s.validateCheckout(c); e != nil {
+			return e
+		}
+		updated, e := s.checkout(id)
+		if e != nil {
+			return e
+		}
+		if e = checkTrackingRef(updated, plan.Source); e != nil {
 			return e
 		}
 		p, e := s.mergePlan(ctx, c.Path, plan.Source)
@@ -340,8 +350,8 @@ func (s *Service) ResolveConflict(id, file, version, action, content string) err
 		if !d.Missing {
 			e = root.Remove(name)
 		}
-	case "edit":
-		if d.Binary || d.Missing || len(content) > maxEditableFile || conflictMarker.MatchString(content) {
+	case "edit", "draft":
+		if d.Binary || d.Missing || len(content) > maxEditableFile || (action == "edit" && conflictMarker.MatchString(content)) {
 			return model.Err("UNRESOLVED", "请清理冲突标记并检查文件大小及格式")
 		}
 		payload, err := encodeText(content, d.encoding, d.ending)
@@ -352,6 +362,10 @@ func (s *Service) ResolveConflict(id, file, version, action, content string) err
 			return model.Err("FILE_TOO_LARGE", "编码后超过 2 MiB")
 		}
 		e = replaceWorkingDocument(root, name, payload, d.disk)
+		// Keep unmerged index stages until the user explicitly resolves.
+		if action == "draft" {
+			return e
+		}
 	case "mark":
 		if !d.Binary && conflictMarker.MatchString(d.Content) {
 			return model.Err("UNRESOLVED", "文件中仍有冲突标记")

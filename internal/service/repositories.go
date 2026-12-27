@@ -107,7 +107,7 @@ func safeRemote(raw string) string {
 	return ""
 }
 func (s *Service) importPath(ctx context.Context, path string) (string, error) {
-	runner := s.repositoryRunner(path)
+	runner := s.runner()
 	root, err := runner.Root(ctx, path)
 	if err != nil {
 		return "", err
@@ -129,7 +129,7 @@ func (s *Service) importPath(ctx context.Context, path string) (string, error) {
 		for i := range st.Checkouts {
 			if st.Checkouts[i].Path == root {
 				id = st.Checkouts[i].ID
-				st.Checkouts[i].Remotes = rs
+				st.Checkouts[i].Remotes = reconcileRemotes(st.Checkouts[i].Remotes, rs)
 				st.Checkouts[i].PlainDirectory = false
 				st.Checkouts[i].RepositoryID = ""
 				associate(st)

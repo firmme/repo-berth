@@ -9,3 +9,5 @@ frontend/dist/
 coverage.out
 *.tsbuildinfo
 *.syso
+
+.DS_Store

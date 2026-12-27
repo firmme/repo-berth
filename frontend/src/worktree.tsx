@@ -1,77 +1,47 @@
+import { CommitForm } from "./commit-form";
+import { useWorkingTree } from "./working-tree";
+import { usePendingEdit } from "./close-guard";
+import { useWorkingRevision } from "./working-revision";
+import { DocumentEditor } from "./document-editor";
 import { displayRepositoryPath } from "./repository-path";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useState, type RefObject, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
   ChevronRight,
   ChevronsDown,
   ChevronsUp,
-  GitBranch,
-  RefreshCw,
-  ArrowDown,
-  ArrowUp,
   FolderGit2,
   FolderOpen,
-  Code2,
-  ExternalLink,
   Search,
-  UsersRound,
-  Plus,
-  Check,
   X,
-  Settings2,
   GitCommitHorizontal,
   Columns2,
   Clock3,
-  Star,
-  Activity,
   FileText,
   ArrowLeft,
-  Minus,
-  Square,
-  Github,
   Folder,
   Files,
   FilePlus2,
   Pencil,
   EyeOff,
-  Trash2,
-  Copy,
-  Scissors,
-  ClipboardPaste,
   FolderPlus,
-  Terminal,
-  Image as ImageIcon,
-  Music,
-  Video,
-  FileQuestion,
   Eye,
-  WrapText,
-  Save,
   Undo2,
   RotateCcw,
 } from "lucide-react";
 import { api, errorMessage } from "./api";
-import { useUI } from "./ui";
 import { effectiveCommitIdentity } from "./local-management";
 import type {
-  Branch,
   Checkout,
-  Commit,
-  CommitBinaryDiff,
   FileStatus,
   GitStatus,
-  LineEndingRisk,
   State,
-  WorkingFileInfo,
-  WorkingFilePreview,
-  WorkingTreePage,
   RecoveryRequest,
 } from "./types";
 import type { Execute, Row } from "./catalog";
 import {
-  AccountAvatar,
   ActionRow,
   ErrorNotice,
   Field,
@@ -86,26 +56,20 @@ import {
   FileStatusBar,
 } from "./file-preview";
 import {
-  absoluteWorkingPath,
-  buildFileTree,
   fileStats,
-  findTreeNode,
-  folderPaths,
   fileStatusKind,
   folderStatusKind,
   hasStaged,
   hasUnstaged,
-  parentPath,
   treeStats,
   type FileTreeNode,
 } from "./file-tree";
-import { BranchTreeView } from "./branch-tree";
 import { commitPills } from "./commit-labels";
 import { FileContextMenu } from "./file-context-menu";
 import { GitRecoveryModal } from "./git-recovery";
 import { refreshWorkingQueries } from "./git-refresh";
 import { useCommitHistory } from "./commit-history";
-import { detectLanguage, highlightCode, type LanguageId } from "./highlight";
+import { detectLanguage, type LanguageId } from "./highlight";
 
 export function Worktree({
   checkout: c,
@@ -125,7 +89,7 @@ export function Worktree({
   configure,
   accountSettings,
   openRepository,
-  canLeaveRef,showModules,showConflicts,
+  canLeaveRef, onDirtyChange, showModules, showConflicts,
 }: {
   checkout: Checkout;
   state: State;
@@ -136,8 +100,8 @@ export function Worktree({
   remote: string;
   accountID: string;
   busy: boolean;
-  tab: "changes" | "history";
-  setTab: (tab: "changes" | "history") => void;
+  tab: "changes" | "files" | "history";
+  setTab: (tab: "changes" | "files" | "history") => void;
   wordWrap: boolean;
   setWordWrap: (value: (current: boolean) => boolean) => void;
   execute: Execute;
@@ -147,21 +111,20 @@ export function Worktree({
   showModules?:()=>void;
   showConflicts?:()=>void;
   canLeaveRef: RefObject<() => boolean>;
+  onDirtyChange: (value: boolean) => void;
 }) {
   const client = useQueryClient();
+  const fileView = tab === "files" ? "all" : "changes";
   const [recovery, setRecovery] = useState<RecoveryRequest>();
   const [filter, setFilter] = useState(""),
-    [fileView, setFileView] = useState<"changes" | "all">("changes"),
     [selected, setSelected] = useState<{ path: string; staged: boolean }>(),
     [commitHash, setCommitHash] = useState(""),
     [historyFile, setHistoryFile] = useState(""),
     [diffMode, setDiffMode] = useState<"unified" | "split">("unified"),
     [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set()),
-    [sending, setSending] = useState(false),
     [stageOverrides, setStageOverrides] = useState<Record<string, boolean>>({}),
     [stagingPaths, setStagingPaths] = useState<Set<string>>(new Set()),
     [stageError, setStageError] = useState(""),
-    [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set()),
     [menu, setMenu] = useState<{
       x: number;
       y: number;
@@ -174,7 +137,6 @@ export function Worktree({
     [editorLoading, setEditorLoading] = useState(false),
     [editorSaving, setEditorSaving] = useState(false),
     [editorError, setEditorError] = useState(""),
-    [cursorLine, setCursorLine] = useState(1),
     [newFileOpen, setNewFileOpen] = useState(false),
     [newFileName, setNewFileName] = useState(""),
     [newFileInitial, setNewFileInitial] = useState(""),
@@ -190,13 +152,7 @@ export function Worktree({
     [formatBusy, setFormatBusy] = useState(false),
     [languageOverrides, setLanguageOverrides] = useState<
       Record<string, LanguageId>
-    >({}),
-    [lineEndingRisks, setLineEndingRisks] = useState<LineEndingRisk[]>(),
-    [lineEndingBusy, setLineEndingBusy] = useState(false),
-    [lineEndingError, setLineEndingError] = useState("");
-  const editorRef = useRef<HTMLTextAreaElement>(null);
-  const editorHighlightRef = useRef<HTMLPreElement>(null);
-  const gutterRef = useRef<HTMLPreElement>(null);
+    >({});
   useEffect(() => {
     setFileBarSlot(document.getElementById("desktop-filebar-slot"));
   }, []);
@@ -216,58 +172,21 @@ export function Worktree({
       document.removeEventListener("keydown", key);
     };
   }, [menu]);
-  const draft = useUI((s) => s.commitDrafts[c.id] || ""),
-    submission = useUI((s) => s.commitSubmissions[c.id]);
-  const split = draft.indexOf("\n");
-  const summary = split < 0 ? draft : draft.slice(0, split);
-  const description =
-    split < 0 ? "" : draft.slice(split + 1).replace(/^\n/, "");
-  const writeDraft = (title: string, body: string) =>
-    useUI.getState().setCommitDraft(c.id, title + (body ? "\n\n" + body : ""));
   const files = status?.files || [];
   const conflictCount = files.filter((f) =>
     ["UU", "AA", "DD", "AU", "UA", "DU", "UD"].includes(f.index + f.worktree),
   ).length;
   const merging = !!status?.operation || !!conflictCount;
   const modules = new Set(status?.submodules);
-  const [includeIgnored, setIncludeIgnored] = useState(false);
-  const [treeOffsets, setTreeOffsets] = useState<Record<string, number[]>>({});
-  const [isExpandingTree, setIsExpandingTree] = useState(false);
-  const expandRun = useRef(0);
-  const directoryQuery = (path: string, offset: number) => ({
-    queryKey: ["git", "file-tree", c.id, includeIgnored, path, offset] as const,
-    queryFn: () => api("GitTreeChildren", c.id, path, offset, includeIgnored),
-    staleTime: 15_000,
-    retry: false as const,
-  });
-  const fileTreeActive = tab === "changes" && fileView === "all";
-  const trackedCount = useQuery({
-    queryKey: ["git", "tree-count", c.id],
-    queryFn: () => api("GitTreeCount", c.id),
-    enabled: fileTreeActive,
-    staleTime: 30_000,
-    retry: false,
-  });
-  const requests = fileTreeActive
-    ? [...expandedFolders].flatMap((path) => (treeOffsets[path] || [0]).map((offset) => ({ path, offset })))
-    : [];
-  const directories = useQueries({ queries: requests.map(({ path, offset }) => directoryQuery(path, offset)) });
-  const results = new Map<string, { pages: WorkingTreePage[]; fetching: boolean; error?: unknown; retry?: () => void }>();
-  requests.forEach(({ path }, i) => {
-    const q = directories[i];
-    const current = results.get(path) || { pages: [], fetching: false };
-    if (q.data) current.pages.push(q.data);
-    if (q.isFetching || q.isPending && !q.isError) current.fetching = true;
-    if (q.isError) { current.error = q.error; current.retry = () => { void q.refetch(); }; }
-    results.set(path, current);
-  });
+  const {
+    tree, filtered, searchTerm, results, trackedCount, expandedFolders,
+    setExpandedFolders, loadMore, isExpandingTree, includeIgnored,
+    toggleIgnored, expandAllTree, collapseAllTree, toggleTreeFolder, createBase,
+  } = useWorkingTree(c, files, filter, fileView, treeSelected);
   const staged = files.filter(hasStaged);
   const isChanged = (f: FileStatus) => hasStaged(f) || hasUnstaged(f);
-  const statusByPath = useMemo(
-    () => new Map(files.map((file) => [file.path, file])),
-    [files],
-  );
-  const fullyStaged = (f: FileStatus) => stageOverrides[f.path] ?? (hasStaged(f) && !hasUnstaged(f));
+  const fullyStaged = (f: FileStatus) =>
+    stagingPaths.has(f.path) ? stageOverrides[f.path] : hasStaged(f) && !hasUnstaged(f);
   const stageFiles = async (targets: FileStatus[], next: boolean) => {
     if (!targets.length) return;
     setStageError("");
@@ -286,96 +205,21 @@ export function Worktree({
       setStagingPaths((old) => { const nextValues = new Set(old); for (const f of targets) nextValues.delete(f.path); return nextValues; });
     }
   };
-  const searchTerm = filter.trim().toLowerCase();
-  const filtered = useMemo(() => files.filter((f) => f.path.toLowerCase().includes(searchTerm)), [files, searchTerm]);
-  const lazyNodes = (dir: string): FileTreeNode[] => (results.get(dir)?.pages || []).flatMap((page) =>
-    page.entries.flatMap((entry) => {
-      const children = entry.directory && expandedFolders.has(entry.path) ? lazyNodes(entry.path) : [];
-      if (searchTerm && !entry.directory && !entry.path.toLowerCase().includes(searchTerm)) return [];
-      return [{
-        name: entry.path.slice(entry.path.lastIndexOf("/") + 1),
-        path: entry.path,
-        isDir: entry.directory,
-        hasChildren: entry.hasChildren,
-        ignored: entry.ignored,
-        children,
-        file: entry.directory ? undefined : statusByPath.get(entry.path) || {
-          path: entry.path, originalPath: "", index: " ", worktree: " ",
-          tracked: entry.tracked, ignored: entry.ignored,
-        },
-      }];
-    }),
-  );
-  const tree = fileView === "all"
-    ? [{ name: c.name, path: "", isDir: true, hasChildren: true, children: lazyNodes("") }]
-    : buildFileTree(filtered);
-  const selectedNode = useMemo(
-    () => findTreeNode(tree, treeSelected),
-    [tree, treeSelected],
-  );
-  const createBase = selectedNode
-    ? selectedNode.isDir
-      ? selectedNode.path
-      : parentPath(selectedNode.path)
-    : "";
-  const initializedFoldersKey = useRef("");
-  useEffect(() => {
-    const key = c.id + ":" + fileView;
-    if (initializedFoldersKey.current === key || !tree.length) return;
-    initializedFoldersKey.current = key;
-    expandRun.current++;
-    setIsExpandingTree(false);
-    setTreeOffsets({});
-    setExpandedFolders(new Set(fileView === "changes" ? folderPaths(tree) : [""]));
-  }, [tree, c.id, fileView]);
-  const expandAllTree = async () => {
-    const token = ++expandRun.current;
-    const open = new Set<string>();
-    const queue = [{ path: "", depth: 0 }];
-    setTreeOffsets({});
-    setExpandedFolders(new Set([""]));
-    setIsExpandingTree(true);
-    try {
-      while (queue.length && open.size < 24 && expandRun.current === token) {
-        const { path, depth } = queue.shift()!;
-        open.add(path);
-        setExpandedFolders(new Set(open));
-        try {
-          const page = await client.fetchQuery(directoryQuery(path, 0));
-          // Root=0: automatically open root plus at most two nested levels.
-          if (depth < 2) for (const entry of page.entries) {
-            if (entry.directory && entry.hasChildren && queue.length + open.size < 24)
-              queue.push({ path: entry.path, depth: depth + 1 });
-          }
-        } catch { /* The row shows a retry action. Other folders can still load. */ }
-      }
-    } finally {
-      if (expandRun.current === token) setIsExpandingTree(false);
-    }
-  };
-  const collapseAllTree = () => {
-    expandRun.current++;
-    setIsExpandingTree(false);
-    setExpandedFolders(new Set());
-  };
-  const toggleTreeFolder = (path: string) => {
-    expandRun.current++;
-    setIsExpandingTree(false);
-    setExpandedFolders((old) => {
-      if (!old.has(path)) return new Set([...old, path]);
-      return new Set([...old].filter((entry) => entry !== path && !(path ? entry.startsWith(path + "/") : true)));
-    });
-  };
   const changedUnder = (node: FileTreeNode) => (node.file ? [node.file] :
     files.filter((f) => !node.path || f.path.startsWith(node.path + "/"))).filter(isChanged);
   const hasUnsavedEditor = !!editing && editorText !== editorOriginal;
+  useLayoutEffect(() => {
+    onDirtyChange(hasUnsavedEditor);
+    return () => onDirtyChange(false);
+  }, [hasUnsavedEditor, onDirtyChange]);
   const confirmDiscard = () =>
-    !editorSaving && (!hasUnsavedEditor || window.confirm("丢弃未保存的编辑？"));
+    !editorSaving && !formatBusy && (!hasUnsavedEditor || window.confirm("丢弃未保存的编辑？"));
   useLayoutEffect(() => {
     canLeaveRef.current = confirmDiscard;
     return () => { canLeaveRef.current = () => true; };
-  }, [canLeaveRef, hasUnsavedEditor, editorSaving]);
+  }, [canLeaveRef, hasUnsavedEditor, editorSaving, formatBusy]);
   const selectFile = (f: FileStatus) => {
+    if (f.index === "?") return openPreview(f.path);
     if (!confirmDiscard()) return;
     setEditing("");
     setPreviewPath("");
@@ -407,25 +251,25 @@ export function Worktree({
   };
   const openEditor = async (path: string) => {
     setMenu(undefined);
-    setEditorError("");
     if ((editing === path && !editorError) || editorLoading) return;
     if (!confirmDiscard()) return;
+    setEditorError("");
     setEditorLoading(true);
     try {
       const document = await api("ReadWorkingDocument", c.id, path);
       setEditorText(document.content);
       setEditorOriginal(document.content);
       setEditorVersion(document.version);
-      setCursorLine(1);
       setEditing(path);
       setPreviewPath("");
       setTreeSelected(path);
       const target = files.find((item) => item.path === path);
-      if (target)
+      if (target && target.index !== "?")
         setSelected({
           path,
           staged: hasStaged(target) && !hasUnstaged(target),
         });
+      else setSelected(undefined);
     } catch (e) {
       setEditorText("");
       setEditorOriginal("");
@@ -442,7 +286,7 @@ export function Worktree({
     }
   };
   const saveEditor = async () => {
-    if (!editing || !editorVersion || editorSaving) return;
+    if (!editing || !editorVersion || editorSaving || formatBusy) throw new Error("请等待文件就绪后重试");
     setEditorSaving(true);
     setEditorError("");
     try {
@@ -452,10 +296,17 @@ export function Worktree({
       await refreshWorkingTree();
     } catch (e) {
       setEditorError(errorMessage(e));
+      throw e;
     } finally {
       setEditorSaving(false);
     }
   };
+  usePendingEdit(hasUnsavedEditor || editorSaving || formatBusy, {
+    path: editing || previewPath, busy: editorSaving || formatBusy,
+    save: async () => {
+      if (hasUnsavedEditor) await saveEditor();
+    },
+  });
   const refreshWorkingTree = () => refreshWorkingQueries(client, c.id);
   const startCreate = (base: string, kind: "file" | "dir") => {
     setMenu(undefined);
@@ -502,6 +353,14 @@ export function Worktree({
       setNewFileError(errorMessage(e));
     }
   };
+  const moveSelection = (from: string, to: string) => {
+    const moved = (path: string) => path === from || path.startsWith(from + "/")
+      ? to + path.slice(from.length) : path;
+    setTreeSelected(moved);
+    setPreviewPath(moved);
+    setEditing(moved);
+    setSelected((old) => old && { ...old, path: moved(old.path) });
+  };
   const renameEntry = async () => {
     if (!renameTarget) return;
     setRenameError("");
@@ -510,13 +369,7 @@ export function Worktree({
       const parent = renameTarget.path.includes("/")
         ? renameTarget.path.slice(0, renameTarget.path.lastIndexOf("/"))
         : "";
-      const nextPath = parent ? `${parent}/${renameName}` : renameName;
-      if (treeSelected === renameTarget.path) setTreeSelected(nextPath);
-      if (previewPath === renameTarget.path) setPreviewPath(nextPath);
-      if (editing === renameTarget.path) setEditing(nextPath);
-      setSelected((old) =>
-        old?.path === renameTarget.path ? { ...old, path: nextPath } : old,
-      );
+      moveSelection(renameTarget.path, (parent ? parent + "/" : "") + renameName.trim());
       setRenameTarget(undefined);
       await refreshWorkingTree();
     } catch (e) {
@@ -524,10 +377,12 @@ export function Worktree({
     }
   };
   const removeEntry = (node: FileTreeNode) => {
-    if (!window.confirm(`确定删除 ${node.path}？此操作不可撤销。`)) return;
     setMenu(undefined);
     const affected = (path: string) =>
       path === node.path || (node.isDir && path.startsWith(node.path + "/"));
+    if (affected(editing) && (editorSaving || formatBusy)) return;
+    const warning = affected(editing) && hasUnsavedEditor ? "未保存的编辑也会丢失。" : "";
+    if (!window.confirm("确定删除 " + node.path + "？" + warning + "此操作不可撤销。")) return;
     void execute(async () => {
       await api("DeleteWorkingPath", c.id, node.path);
       if (affected(treeSelected)) setTreeSelected("");
@@ -551,7 +406,11 @@ export function Worktree({
     setMenu(undefined);
     void execute(async () => {
       await api("CopyWorkingPath", c.id, clipboard.path, destination, clipboard.cut);
-      if (clipboard.cut) setClipboard(undefined);
+      if (clipboard.cut) {
+        const base = clipboard.path.slice(clipboard.path.lastIndexOf("/") + 1);
+        moveSelection(clipboard.path, destination ? destination + "/" + base : base);
+        setClipboard(undefined);
+      }
       await refreshWorkingTree();
     });
   };
@@ -585,16 +444,14 @@ export function Worktree({
     setMenu(undefined);
     void execute(async () => {
       await api("AddToGitignore", c.id, node.path, node.isDir);
-      await client.invalidateQueries({ queryKey: ["git", "status", c.id] });
-      await refreshWorkingQueries(client, c.id);
+      await refreshWorkingTree();
     });
   };
   const forceTrackNode = (node: FileTreeNode) => {
     setMenu(undefined);
     void execute(async () => {
       await api("ForceTrackFile", c.id, node.path);
-      await client.invalidateQueries({ queryKey: ["git", "status", c.id] });
-      await refreshWorkingQueries(client, c.id);
+      await refreshWorkingTree();
     });
   };
   const untrackNode = (node: FileTreeNode) => {
@@ -607,13 +464,8 @@ export function Worktree({
       return;
     void execute(async () => {
       await api("UntrackFile", c.id, node.path, node.isDir);
-      await client.invalidateQueries({ queryKey: ["git", "status", c.id] });
-      await refreshWorkingQueries(client, c.id);
+      await refreshWorkingTree();
     });
-  };
-  const updateCursorLine = () => {
-    const position = editorRef.current?.selectionStart ?? 0;
-    setCursorLine(editorText.slice(0, position).split("\n").length);
   };
   const renderTree = (nodes: FileTreeNode[], depth: number): ReactNode[] =>
     nodes.flatMap((node) => {
@@ -659,13 +511,15 @@ export function Worktree({
             <button type="button" className="tree-page-action" key={"retry:" + node.path} title={errorMessage(result.error)} style={{ paddingLeft: 24 + depth * 14 }} onClick={result.retry}>读取失败，重试</button>,
           ] : []),
           ...(expanded && nextPage >= 0 && !result?.fetching && !result?.error ? [
-            <button type="button" className="tree-page-action" key={"more:" + node.path} style={{ paddingLeft: 24 + depth * 14 }} onClick={() => setTreeOffsets((old) => ({ ...old, [node.path]: [...new Set([...(old[node.path] || [0]), nextPage])] }))}>加载更多</button>,
+            <button type="button" className="tree-page-action" key={"more:" + node.path} style={{ paddingLeft: 24 + depth * 14 }} onClick={() => loadMore(node.path, nextPage)}>加载更多</button>,
           ] : []),
         ];
       }
       const item = node.file!;
       const stats = fileStats(item);
       const changed = isChanged(item);
+      const partial = hasStaged(item) && hasUnstaged(item) && !stagingPaths.has(item.path);
+      const stageLabel = (partial ? "暂存剩余修改" : fullyStaged(item) ? "取消暂存" : "暂存") + " " + item.path;
       return [
         <div
           className={`desktop-file-row tree-file status-${fileStatusKind(item)} ${file?.path === item.path ? "selected" : ""} ${treeSelected === item.path ? "tree-selected" : ""}`}
@@ -676,14 +530,11 @@ export function Worktree({
           {changed ? (
             <label
               className="file-stage-toggle"
-              title={
-                fullyStaged(item)
-                  ? `取消暂存 ${item.path}`
-                  : `暂存 ${item.path}`
-              }
+              title={stageLabel}
             >
               <input
-                aria-label={`${fullyStaged(item) ? "取消暂存" : "暂存"} ${item.path}`}
+                ref={(el) => { if (el) el.indeterminate = partial; }}
+                aria-label={stageLabel}
                 type="checkbox"
                 checked={fullyStaged(item)}
                 disabled={
@@ -782,10 +633,11 @@ export function Worktree({
     ? { path: file.path, staged: selectedSide }
     : undefined;
   const infoPath = previewPath || editing || activeFile?.path || "";
+  useWorkingRevision(c.id, tab === "history" || editing ? "" : infoPath);
   const fileInfo = useQuery({
     queryKey: ["git", "file-info", c.id, infoPath],
     queryFn: () => api("InspectWorkingFile", c.id, infoPath),
-    enabled: tab === "changes" && !!infoPath,
+    enabled: tab !== "history" && !!infoPath,
   });
   const infoLanguage =
     languageOverrides[infoPath] || detectLanguage(infoPath);
@@ -793,7 +645,7 @@ export function Worktree({
     queryKey: ["git", "file-preview", c.id, previewPath],
     queryFn: () => api("ReadWorkingFilePreview", c.id, previewPath),
     enabled:
-      tab === "changes" &&
+      tab !== "history" &&
       !!previewPath &&
       ["image", "audio", "video"].includes(
         fileInfo.data?.previewKind || "",
@@ -804,7 +656,7 @@ export function Worktree({
     queryKey: ["git", "file-text", c.id, previewPath],
     queryFn: () => api("GitFileContent", c.id, previewPath),
     enabled:
-      tab === "changes" &&
+      tab !== "history" &&
       !!previewPath &&
       fileInfo.data?.previewKind === "text" &&
       !!fileInfo.data?.editable,
@@ -817,7 +669,7 @@ export function Worktree({
   const diff = useQuery({
     queryKey: ["git", "diff", c.id, activeFile?.path, activeFile?.staged],
     queryFn: () => api("GitDiff", c.id, activeFile!.path, activeFile!.staged),
-    enabled: tab === "changes" && !!activeFile,
+    enabled: tab !== "history" && !editing && !previewPath && !!activeFile,
   });
   const activeRawStats = file
     ? {
@@ -836,7 +688,7 @@ export function Worktree({
       activeFilteredStats.deletions,
   );
   const {
-    history, commit, commitDiff, commitDiffFiltered, historyFiles, historyRawFile,
+    history, commit, commitDiff, commitDiffFiltered, historyFiles,
     historyDisplayText, historyRawStats, historyIgnored, historyFileInfo, historyMedia, historyBinary,
   } = useCommitHistory(c.id, tab === "history", commitHash, historyFile);
   const account = st.accounts.find((a) => a.id === accountID),
@@ -846,87 +698,13 @@ export function Worktree({
       st.profiles.find((p) => p.accountId === accountID),
       !!accountID,
     );
-  const authorAccounts = new Set(
-    st.profiles
-      .filter((p) => p.name === profile?.name && p.email === profile?.email)
-      .map((p) => p.accountId),
-  );
-  const authorAccountID =
-    profile && "accountId" in profile
-      ? profile.accountId
-      : authorAccounts.size === 1
-        ? [...authorAccounts][0]
-        : "";
-  const authorAccount = st.accounts.find((a) => a.id === authorAccountID);
   const stage = (f: FileStatus) => void stageFiles([f], !fullyStaged(f));
   const editingFile = files.find((f) => f.path === editing);
   const editStats = editingFile ? fileStats(editingFile) : { additions: 0, deletions: 0 };
-  const editorLineCount = editorText ? editorText.split("\n").length : 1;
   const editorLanguage =
     languageOverrides[editing] || detectLanguage(editing);
   const editable = (f?: FileStatus) =>
     !!f && f.worktree !== "D" && f.index !== "D";
-  const commitNow = async () => {
-    const taskId = await api("CommitChanges", c.id, remote, draft);
-    useUI.getState().submitCommitDraft(c.id, taskId, draft);
-  };
-  const requestCommit = async () => {
-    if (!summary.trim() || !profile) return;
-    await execute(async () => {
-      setSending(true);
-      try {
-        const risks = await api(
-          "CheckLineEndingRisks",
-          c.id,
-          staged.map((file) => file.path),
-        );
-        if (risks.length) {
-          setLineEndingError("");
-          setLineEndingRisks(risks);
-          return;
-        }
-        await commitNow();
-      } finally {
-        setSending(false);
-      }
-    });
-  };
-  const fixAndCommit = async () => {
-    if (!lineEndingRisks) return;
-    setLineEndingError("");
-    await execute(async () => {
-      setLineEndingBusy(true);
-      try {
-        const paths = lineEndingRisks.map((risk) => risk.path);
-        await api("FixLineEndings", c.id, paths);
-        await client.invalidateQueries({ queryKey: ["git", "status", c.id] });
-        await client.invalidateQueries({ queryKey: ["git", "diff", c.id] });
-        const remaining = await api("CheckLineEndingRisks", c.id, paths);
-        if (remaining.length) {
-          setLineEndingRisks(remaining);
-          setLineEndingError(
-            "仍有文件存在换行符风险，请检查 .gitattributes 或手动处理后重试",
-          );
-          return;
-        }
-        setLineEndingRisks(undefined);
-        await commitNow();
-      } finally {
-        setLineEndingBusy(false);
-      }
-    });
-  };
-  const commitAsIs = async () => {
-    setLineEndingRisks(undefined);
-    await execute(async () => {
-      setSending(true);
-      try {
-        await commitNow();
-      } finally {
-        setSending(false);
-      }
-    });
-  };
   const openWorking = (path: string, kind: string) => {
     void execute(() =>
       api("OpenWorkingPath", c.id, path, kind),
@@ -937,7 +715,7 @@ export function Worktree({
     newItemKind === "dir" ||
     (/[\\/]$/.test(newEntryRaw) && newEntryRaw !== newFileInitial);
   const changeFormat = (encoding: string, lineEnding: string) => {
-    if (!infoPath || formatBusy) return;
+    if (!infoPath || formatBusy || editorSaving || editorLoading) return;
     if (editing && editorText !== editorOriginal) {
       window.alert("文件还有未保存的修改，请先保存后再切换编码或换行符。");
       return;
@@ -960,15 +738,15 @@ export function Worktree({
   };
   return (
     <div
-      className={`desktop-workspace ${activeFile || commit ? "has-file" : ""} ${tab === "changes" && status && files.length === 0 ? "clean-state" : ""}`}
+      className={`desktop-workspace ${(tab === "history" ? commit : activeFile || editing || previewPath) ? "has-file" : ""} ${tab === "changes" && status && files.length === 0 ? "clean-state" : ""}`}
     >
-      {tab === "changes" &&
+      {tab !== "history" &&
         fileBarSlot &&
         fileInfo.data &&
         createPortal(
           <FileStatusBar
             info={fileInfo.data}
-            busy={formatBusy}
+            busy={formatBusy || editorSaving || editorLoading}
             language={infoLanguage}
             wordWrap={wordWrap}
             onChange={changeFormat}
@@ -1011,6 +789,15 @@ export function Worktree({
           </button>
           <button
             role="tab"
+            aria-selected={tab === "files"}
+            className={tab === "files" ? "active" : ""}
+            onClick={() => setTab("files")}
+          >
+            <Files size={14} />
+            文件
+          </button>
+          <button
+            role="tab"
             aria-selected={tab === "history"}
             className={tab === "history" ? "active" : ""}
             onClick={() => setTab("history")}
@@ -1019,25 +806,9 @@ export function Worktree({
             历史
           </button>
         </div>
-        {tab === "changes" ? (
+        {tab !== "history" ? (
           <>
             {(conflictCount>0||status?.operation==="merge")&&<button className="rb-conflicts" onClick={showConflicts}>冲突文件 · {conflictCount}　{conflictCount?"处理冲突":"完成合并"}</button>}
-            <div className="file-view-toggle" role="tablist" aria-label="文件视图">
-              <button
-                className={fileView === "changes" ? "active" : ""}
-                onClick={() => setFileView("changes")}
-              >
-                <FileText size={13} />
-                变更
-              </button>
-              <button
-                className={fileView === "all" ? "active" : ""}
-                onClick={() => setFileView("all")}
-              >
-                <Files size={13} />
-                全部
-              </button>
-            </div>
             <label className="file-filter">
               <Search size={14} />
               <input
@@ -1052,6 +823,9 @@ export function Worktree({
                 <input
                   type="checkbox"
                   aria-label="将全部变更加入提交"
+                  ref={(el) => {
+                    if (el) el.indeterminate = files.some((f) => stagingPaths.has(f.path) ? stageOverrides[f.path] : hasStaged(f)) && !files.every(fullyStaged);
+                  }}
                   disabled={merging || busy || !!statusError || !status || stagingPaths.size > 0 || !files.length}
                   checked={
                     !!files.length &&
@@ -1084,11 +858,7 @@ export function Worktree({
               {fileView === "all" && (
                 <>
                   <button type="button" className="tree-toggle-button" title="显示忽略项" aria-label="显示忽略项" aria-pressed={includeIgnored} onClick={() => {
-                    expandRun.current++;
-                    setIsExpandingTree(false);
-                    setTreeOffsets({});
-                    setExpandedFolders(new Set([""]));
-                    setIncludeIgnored(!includeIgnored);
+                    toggleIgnored();
                   }}>{includeIgnored ? <Eye size={13} /> : <EyeOff size={13} />}</button>
                   <button
                     type="button"
@@ -1147,85 +917,10 @@ export function Worktree({
                 <p className="desktop-list-empty">没有匹配的文件</p>
               )}
             </div>
-            <form
-              className="desktop-commit"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!summary.trim() || !profile) return;
-                void execute(async () => {
-                  setSending(true);
-                  try {
-                    const taskId = await api(
-                      "CommitChanges",
-                      c.id,
-                      remote,
-                      draft,
-                    );
-                    useUI.getState().submitCommitDraft(c.id, taskId, draft);
-                  } finally {
-                    setSending(false);
-                  }
-                });
-              }}
-            >
-              <button
-                type="button"
-                className="commit-identity"
-                onClick={configure}
-                title={
-                  profile
-                    ? `${profile.name} <${profile.email}>`
-                    : "配置提交身份"
-                }
-              >
-                {authorAccount ? (
-                  <AccountAvatar account={authorAccount} size={26} />
-                ) : (
-                  <span className="commit-avatar">
-                    {profile?.name.slice(0, 2).toUpperCase() || "?"}
-                  </span>
-                )}
-                <span>
-                  {profile?.name || "配置提交身份"}
-                  <small>{profile?.email || "姓名与邮箱尚未确认"}</small>
-                </span>
-                <Settings2 size={14} />
-              </button>
-              <input
-                aria-label="提交摘要"
-                required
-                placeholder="提交摘要（必填）"
-                value={summary}
-                onChange={(e) => writeDraft(e.target.value, description)}
-              />
-              <textarea
-                aria-label="提交描述"
-                placeholder="描述（可选）"
-                value={description}
-                onChange={(e) => writeDraft(summary, e.target.value)}
-                rows={4}
-              />
-              <div className="commit-caption">
-                {!profile
-                  ? "请先确认仓库身份"
-                  : `${staged.length} 个文件已暂存`}
-              </div>
-              <button
-                className="desktop-primary"
-                disabled={
-                  busy ||
-                  sending ||
-                  !!submission ||
-                  stagingPaths.size > 0 ||
-                  verifying ||
-                  merging || !staged.length ||
-                  !summary.trim() ||
-                  !profile
-                }
-              >
-                提交到 {status?.branch || "当前分支"}
-              </button>
-            </form>
+            <CommitForm checkout={c} state={st} profile={profile} remote={remote}
+              branch={status?.branch} configure={configure} execute={execute}
+              disabled={busy || stagingPaths.size > 0 || verifying || merging || !!statusError}
+              stagedCount={staged.length} />
           </>
         ) : (
           <div className="desktop-history-list">
@@ -1395,110 +1090,11 @@ export function Worktree({
             </div>
           )
         ) : editing ? (
-          <div className="desktop-editor">
-            <div className="desktop-diff-header">
-              <button
-                className="desktop-back"
-                aria-label="返回差异"
-                onClick={closeEditor}
-              >
-                <ArrowLeft size={16} />
-              </button>
-              <FileText size={16} />
-              <strong>{editing}</strong>
-              <span>
-                {editorLineCount} 行 · 第 {cursorLine} 行
-              </span>
-              <span className="file-line-stats">
-                {editStats.additions > 0 && (
-                  <span className="stat-add">+{editStats.additions}</span>
-                )}
-                {editStats.deletions > 0 && (
-                  <span className="stat-del">−{editStats.deletions}</span>
-                )}
-              </span>
-              <span className="editor-actions">
-                <button
-                  onClick={saveEditor}
-                  disabled={
-                    editorSaving ||
-                    editorLoading ||
-                    editorText === editorOriginal
-                  }
-                >
-                  <Save size={14} />
-                  {editorSaving ? "保存中…" : "保存"}
-                </button>
-                <button onClick={closeEditor}>关闭</button>
-              </span>
-            </div>
-            {editorError && (
-              <div className="desktop-block-error">
-                <ErrorNotice message={editorError} />
-              </div>
-            )}
-            {editorLoading ? (
-              <Loading />
-            ) : (
-              <div className="editor-body">
-                <div className="editor-code">
-                  <pre
-                    ref={editorHighlightRef}
-                    className={`editor-highlight${wordWrap ? " wrap" : ""}`}
-                    aria-hidden="true"
-                  >
-                    <code>
-                      {editorText.split("\n").map((line, index) => (
-                        <span className="editor-line" key={index}>
-                          <span className="editor-line-number">
-                            {index + 1}
-                          </span>
-                          <span
-                            className="editor-line-text"
-                            dangerouslySetInnerHTML={{
-                              __html: highlightCode(line, editorLanguage),
-                            }}
-                          />
-                        </span>
-                      ))}
-                    </code>
-                  </pre>
-                  <textarea
-                    ref={editorRef}
-                    aria-label={`编辑 ${editing}`}
-                    value={editorText}
-                    spellCheck={false}
-                    wrap={wordWrap ? "soft" : "off"}
-                    className={wordWrap ? "wrap" : ""}
-                    onChange={(e) => {
-                      setEditorText(e.target.value);
-                      updateCursorLine();
-                    }}
-                    onScroll={(e) => {
-                      if (editorHighlightRef.current) {
-                        editorHighlightRef.current.scrollTop =
-                          e.currentTarget.scrollTop;
-                        editorHighlightRef.current.scrollLeft =
-                          e.currentTarget.scrollLeft;
-                      }
-                    }}
-                    onClick={updateCursorLine}
-                    onKeyUp={updateCursorLine}
-                    onSelect={updateCursorLine}
-                    onKeyDown={(e) => {
-                      if (
-                        (e.ctrlKey || e.metaKey) &&
-                        e.key.toLowerCase() === "s"
-                      ) {
-                        e.preventDefault();
-                        void saveEditor();
-                      }
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
+          <DocumentEditor key={editing} editing={editing} editorText={editorText}
+            editorLanguage={editorLanguage} wordWrap={wordWrap} editStats={editStats}
+            dirty={hasUnsavedEditor} editorLoading={editorLoading} editorSaving={editorSaving}
+            editorError={editorError} readOnly={formatBusy || editorSaving || !editorVersion}
+            setEditorText={setEditorText} closeEditor={closeEditor} saveEditor={() => void saveEditor().catch(() => { /* shown inline */ })} />
         ) : previewPath ? (
           <FilePreviewPane
             path={previewPath}
@@ -1545,17 +1141,24 @@ export function Worktree({
                   ? `${file.originalPath} → ${activeFile.path}`
                   : activeFile.path}
               </strong>
-              <span>{activeFile.staged ? "已暂存" : "工作区"}</span>
+              {file && hasStaged(file) && hasUnstaged(file) ? (
+                <div className="diff-sides" role="group" aria-label="选择差异">
+                  <button aria-pressed={!selectedSide} onClick={() => setSelected({path: file.path, staged: false})}>工作区</button>
+                  <button aria-pressed={selectedSide} onClick={() => setSelected({path: file.path, staged: true})}>已暂存</button>
+                  {selectedSide && <button disabled={busy || merging || !!statusError || stagingPaths.has(file.path)}
+                    onClick={() => void stageFiles([file], false)}>取消暂存</button>}
+                </div>
+              ) : <span>{activeFile.staged ? "已暂存" : "工作区"}</span>}
               {file && (
                 <span className="file-line-stats">
-                  {fileStats(file).additions > 0 && (
+                  {activeRawStats.additions > 0 && (
                     <span className="stat-add">
-                      +{fileStats(file).additions}
+                      +{activeRawStats.additions}
                     </span>
                   )}
-                  {fileStats(file).deletions > 0 && (
+                  {activeRawStats.deletions > 0 && (
                     <span className="stat-del">
-                      −{fileStats(file).deletions}
+                      −{activeRawStats.deletions}
                     </span>
                   )}
                 </span>
@@ -1616,9 +1219,7 @@ export function Worktree({
                 <FileText size={32} />
                 <h2>暂无文本差异</h2>
                 <p>
-                  {file?.index === "?"
-                    ? "新文件尚未跟踪。勾选文件加入暂存后可查看差异。"
-                    : "差异为空：可能仅包含换行符变化（已忽略），或为二进制、重命名、文件属性变化。"}
+                  可能仅更改了换行符、文件名或属性。
                 </p>
               </div>
             )}
@@ -1676,61 +1277,6 @@ export function Worktree({
           </div>
         )}
       </main>
-      {lineEndingRisks && (
-        <Modal
-          title="检测到换行符风险"
-          onClose={() => {
-            if (!lineEndingBusy) setLineEndingRisks(undefined);
-          }}
-        >
-          <p>以下文件包含混合换行符，或与仓库的 eol 规则不一致：</p>
-          <div className="line-ending-list">
-            {lineEndingRisks.map((risk) => (
-              <div className="line-ending-row" key={risk.path}>
-                <code>{risk.path}</code>
-                <span>
-                  {risk.mixed ? "混合" : risk.policy ? `规则 ${risk.policy}` : "风险"}
-                </span>
-                <small>
-                  CRLF {risk.crlf} · LF {risk.lf}
-                </small>
-              </div>
-            ))}
-          </div>
-          <p className="subtle-note">
-            存在 .gitattributes 时将优先按其 eol 规则修复；没有显式规则时按 Git 文本规则规范化为 LF。
-          </p>
-          {lineEndingError && (
-            <div className="desktop-stage-error" role="alert">
-              {lineEndingError}
-            </div>
-          )}
-          <div className="form-actions">
-            <button
-              type="button"
-              disabled={lineEndingBusy}
-              onClick={() => setLineEndingRisks(undefined)}
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              disabled={lineEndingBusy}
-              onClick={() => void commitAsIs()}
-            >
-              原样提交
-            </button>
-            <button
-              type="button"
-              className="primary"
-              disabled={lineEndingBusy}
-              onClick={() => void fixAndCommit()}
-            >
-              {lineEndingBusy ? "正在修复…" : "按 Git 规则修复并提交"}
-            </button>
-          </div>
-        </Modal>
-      )}
       {recovery && <GitRecoveryModal
         checkout={c}
         initialRequest={recovery}

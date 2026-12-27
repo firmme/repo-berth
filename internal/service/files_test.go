@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFileEditingIgnoreAndUntrack(t *testing.T) {
@@ -64,7 +65,12 @@ func TestFileEditingIgnoreAndUntrack(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "other.txt"), []byte("other\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := s.GitFiles(id)
+	top, err := s.GitTreeChildren(id, "", 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := s.GitTreeChildren(id, "src", 0, true)
+	entries := append(top.Entries, src.Entries...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,5 +150,41 @@ func TestWorkspacePathRejectsReparseDirectoriesAndMetadata(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outside, "new.txt")); !os.IsNotExist(err) {
 		t.Fatalf("unexpected file outside workspace: %v", err)
+	}
+}
+
+func TestWorkingRevisionDetectsWorktreeAndIndexChanges(t *testing.T) {
+	s, _, _ := newTestService(t, &fakeProvider{})
+	id, dir := importTestRepository(t, s)
+	const file = "change.txt"
+	path := filepath.Join(dir, file)
+	stamp := func() string {
+		v, err := s.WorkingRevision(id, file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if err := os.WriteFile(path, []byte("first\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	first := stamp()
+	if err := os.WriteFile(path, []byte("other\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	second := stamp()
+	if first == second {
+		t.Fatal("missed same-length edit")
+	}
+	treeGit(t, dir, "add", file)
+	if stamp() == second {
+		t.Fatal("missed index update")
+	}
+	if _, err := s.WorkingRevision(id, "../outside"); err == nil {
+		t.Fatal("invalid path accepted")
 	}
 }

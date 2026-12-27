@@ -1,6 +1,5 @@
 import { displayRepositoryPath } from "./repository-path";
-import { useEffect, useMemo, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -12,44 +11,26 @@ import {
   FolderGit2,
   FolderOpen,
   Code2,
-  ExternalLink,
   Search,
   UsersRound,
   Plus,
   Check,
   X,
   Settings2,
-  GitCommitHorizontal,
-  Columns2,
   Clock3,
   Star,
   Activity,
   FileText,
-  ArrowLeft,
   Minus,
   Square,
   Github,
-  Folder,
-  Files,
-  FilePlus2,
-  Pencil,
-  EyeOff,
   Trash2,
   Copy,
-  Scissors,
-  ClipboardPaste,
   FolderPlus,
   Terminal,
-  Image as ImageIcon,
-  Music,
-  Video,
-  FileQuestion,
-  Eye,
   WrapText,
-  Save,
   Download,
   Info,
-  Palette,
   Share2,
   Sun,
   Moon,
@@ -60,29 +41,13 @@ import { version } from "../package.json";
 import { api, errorMessage, isDesktop, onAppActivated, onStateChanged } from "./api";
 import {
   emptyState,
-  type State,
-  type Checkout,
-  type FileStatus,
-  type GitStatus,
   type Task,
-  type RemoteCheck,
-  type LineEndingRisk,
-  type WorkingFileInfo,
-  type WorkingFilePreview,
-  type CommitBinaryDiff,
-  type Branch,
-  type Commit,
 } from "./types";
 import { rowsFromState, filterRows, type Execute, type Row } from "./catalog";
 import { useUI } from "./ui";
+import { refreshWorkingQueries } from "./git-refresh";
+import { useRemoteActions } from "./remote-actions";
 import { useTaskUpdates } from "./task-updates";
-import {
-  LANGUAGES,
-  detectLanguage,
-  highlightCode,
-  languageLabel,
-  type LanguageId,
-} from "./highlight";
 import {
   Modal,
   Field,
@@ -92,30 +57,10 @@ import {
   RepositoryMark,
   ActionRow,
 } from "./components";
-import { DiffViewer, SplitDiffView, diffStats, diffChangeKind } from "./diff-view";
 import { MergeDesk, MergePreview, hasConflicts } from "./merge";
 import { Submodules } from "./submodules";
 import { Cloud } from "./cloud";
 import { BranchTreeView } from "./branch-tree";
-import { commitPills } from "./commit-labels";
-import {
-  BinaryDiffPane,
-  CommitMediaPreview,
-  FilePreviewPane,
-  FileStatusBar,
-} from "./file-preview";
-import {
-  absoluteWorkingPath,
-  buildFileTree,
-  fileStats,
-  findTreeNode,
-  flattenTree,
-  hasStaged,
-  hasUnstaged,
-  parentPath,
-  treeStats,
-  type FileTreeNode,
-} from "./file-tree";
 export { DiffViewer } from "./diff-view";
 import { RemoteSettings } from "./remote-settings";
 import { ScopePicker } from "./scope-picker";
@@ -123,7 +68,7 @@ import { AccountsView, SettingsView } from "./settings";
 import { Worktree } from "./worktree";
 import { NoticesView } from "./notices";
 import { BindingModal, CloneForm, CloneURLForm, ShareForm } from "./repository";
-import { ImportModal, TaskRow, TaskToast, taskNames } from "./workspace-tools";
+import { ImportModal, TaskRow, TaskToast } from "./workspace-tools";
 import {
   CheckoutIdentity,
   LocalManagement,
@@ -186,11 +131,6 @@ export default function Desktop() {
   };
   const [copyID, setCopyID] = useState(""),
     [remoteChoices, setRemoteChoices] = useState<Record<string, string>>({});
-  const [networkRequest, setNetworkRequest] = useState<{
-    checkoutId: string;
-    operation: string;
-  }>();
-  const checkRemoteUpdateRef = useRef<() => void>(() => {});
   const [cloneID, setCloneID] = useState(""),
     [cloneRequest, setCloneRequest] = useState<Task["cloneRequest"]>();
   const [theme, setTheme] = useState<"system" | "light" | "dark">(() => {
@@ -200,7 +140,7 @@ export default function Desktop() {
   const [wordWrap, setWordWrap] = useState(
     () => localStorage.getItem("repo-berth-wrap") === "true",
   );
-  const [tab, setTab] = useState<"changes" | "history">("changes");
+  const [tab, setTab] = useState<"changes" | "files" | "history">("changes");
   const [error, setError] = useState(""),
     [pendingOperations, setPendingOperations] = useState(0),
     [repositorySearch, setRepositorySearch] = useState("");
@@ -240,6 +180,7 @@ export default function Desktop() {
     : selected?.checkouts.find((c) => c.id === copyID) ||
       selected?.checkouts[0];
   const canLeaveWorktree = useRef(() => true);
+  const [dirtyEditor, setDirtyEditor] = useState(false);
   const restored = useRef(false);
   useEffect(() => {
     if (restored.current || loading || ui.selected) return;
@@ -293,30 +234,8 @@ export default function Desktop() {
   const remote = remotes.some((r) => r.name === requestedRemote)
     ? requestedRemote
     : "";
-  const tracking = status.data?.tracking?.find((t) => t.remote === remote);
   const selectedRemote = remotes.find((r) => r.name === remote);
   const githubPath = githubRepositoryPath(selectedRemote?.url || "");
-  const upstreamRemote = status.data?.upstream?.split("/")[0] || "";
-  const matchingUpstream = !!remote && upstreamRemote === remote;
-  // Git keeps the old tracking refs when a remote changes destination.
-  const [pendingFetch, setPendingFetch] = useState<Record<string, string>>({});
-  const remoteKey = JSON.stringify([checkout?.id, remote]);
-  const needsFetch = remoteKey in pendingFetch && !st.tasks.some(
-    t => t.id === pendingFetch[remoteKey] && t.state === "succeeded",
-  );
-  const ahead = needsFetch ? 0 : tracking?.ahead ?? (matchingUpstream ? status.data?.ahead ?? 0 : 0);
-  const behind = needsFetch ? 0 : tracking?.behind ?? (matchingUpstream ? status.data?.behind ?? 0 : 0);
-  const lastFetch =
-    st.tasks.find(
-      (t) =>
-        t.kind === "fetch" &&
-        t.target === checkout?.id &&
-        t.state === "succeeded",
-    )?.finishedAt ||
-    "";
-  const statusUpdated = status.dataUpdatedAt
-    ? new Date(status.dataUpdatedAt).toISOString()
-    : "";
   const {
     account,
     profile,
@@ -332,93 +251,19 @@ export default function Desktop() {
     ? activeTasks.filter((t) => t.target === checkout.id)
     : [];
   const busy = pendingOperations > 0 || checkoutTasks.length > 0;
-  const refreshingStatus =
-    !!checkout && !checkout.plainDirectory && status.isFetching;
-  const verifying = status.isPending || status.isFetching || status.isError;
-  const currentRequest =
-    networkRequest?.checkoutId === checkout?.id ? networkRequest : undefined;
-  const networkDisabled =
-    !checkout ||
-    !!checkout.plainDirectory ||
-    !remote ||
-    !account ||
-    account.status === "auth_required" ||
-    busy ||
-    !!networkRequest ||
-    verifying;
-  const lastNetworkTask = st.tasks.find(
-    (t) =>
-      t.target === checkout?.id &&
-      t.state === "succeeded" &&
-      ["fetch", "pull", "push"].includes(t.kind),
-  );
-  const remoteCheckQuery = {
-    queryKey: [
-      "remote-update", checkout?.id, remote, selectedRemote?.url, status.data?.branch, tracking?.branch,
-      account?.id, account?.status, lastNetworkTask?.id,
-    ],
-    queryFn: async (): Promise<RemoteCheck | null> =>
-      (await api("CheckRemoteUpdate", checkout!.id, remote)) ?? null,
-    staleTime: 10000,
-    retry: false,
-  };
-  const remoteCheck = useQuery({ ...remoteCheckQuery, enabled: false });
-  const remoteHasUpdates =
-    !!remoteCheck.data?.updated && remoteCheck.data.remote === remote;
-  const relatedTasks = activeTasks.filter(
-    (t) =>
-      (t.kind === "sync" &&
-        (t.target === account?.id || selected?.accountIDs.includes(t.target))) ||
-      (t.kind === "clone" && t.target === selected?.repository?.id),
-  );
-  const visibleTasks = checkoutTasks.length ? checkoutTasks : relatedTasks;
-  const currentTask =
-    visibleTasks.find((t) => t.state === "running") ?? visibleTasks[0];
-  let networkActivity = "";
-  if (currentRequest && !checkoutTasks.length) {
-    networkActivity = `正在启动 ${taskNames[currentRequest.operation]}…`;
-  } else if (currentTask) {
-    networkActivity = `${currentTask.state === "queued" ? "排队中" : "进行中"} · ${taskNames[currentTask.kind] || currentTask.kind}`;
-  } else if (refreshingStatus) {
-    networkActivity = "正在读取仓库状态…";
-  }
-  checkRemoteUpdateRef.current = () => {
-    if (
-      !isDesktop ||
-      !checkout ||
-      checkout.plainDirectory ||
-      !remote ||
-      busy ||
-      !status.data ||
-      status.data.detached ||
-      verifying
-    )
-      return;
-    if (account?.status === "auth_required") return;
-    void client.fetchQuery(remoteCheckQuery).catch(() => {});
-  };
+  const verifying = status.isPending || status.isError;
   useEffect(() => {
     let off = () => {};
     let live = true;
     void onAppActivated(() => {
-      checkRemoteUpdateRef.current();
-      void client.invalidateQueries({ queryKey: ["git", "status"] });
+      if (checkout && !checkout.plainDirectory) void refreshWorkingQueries(client, checkout.id, true);
       void client.invalidateQueries({ queryKey: ["state"] });
     }).then((dispose) => {
       if (live) off = dispose;
       else dispose();
     });
-    return () => {
-      live = false;
-      off();
-    };
-  }, [client]);
-  useEffect(() => {
-    if (!loading) checkRemoteUpdateRef.current();
-  }, [
-    loading, checkout?.id, remote, selectedRemote?.url, busy, lastNetworkTask?.id, verifying,
-    status.data?.branch, tracking?.branch, account?.id, account?.status,
-  ]);
+    return () => { live = false; off(); };
+  }, [client, checkout?.id, checkout?.plainDirectory]);
   const toastTask = tasks.find((t) => t.id === ui.toastTaskId);
   const unreadTasks = tasks.filter((t) => ui.unreadTaskIds.includes(t.id));
   const unreadCount = unreadTasks.length;
@@ -606,20 +451,11 @@ export default function Desktop() {
     setCloneRequest(request);
     show("clone");
   };
-  const network = async (operation: string) => {
-    if (!checkout || networkDisabled) return;
-    setNetworkRequest({ checkoutId: checkout.id, operation });
-    try {
-      await execute(async () => {
-        const task = await api("GitNetwork", checkout.id, remote, operation);
-        if (needsFetch && operation === "fetch") {
-          setPendingFetch(v => ({ ...v, [remoteKey]: task }));
-        }
-      });
-    } finally {
-      setNetworkRequest(undefined);
-    }
-  };
+  const { network, networkDisabled, networkActivity, networkTitle, networkStatus, remoteHasUpdates,
+    canSetupRemote, needsFetch, ahead, behind, action } = useRemoteActions({
+    checkout, remote, url: selectedRemote?.url, status, account, tasks: st.tasks, activeTasks,
+    checkoutTasks, selected, busy, execute,
+  });
   const remoteSelect = checkout && (
     <select
       aria-label="选择 remote"
@@ -636,32 +472,6 @@ export default function Desktop() {
       ))}
     </select>
   );
-  const action =
-    behind && !ahead ? "pull" : ahead && !behind ? "push" : "fetch";
-  const canSetupRemote = !!checkout && !checkout.plainDirectory && !remote && !busy && !verifying;
-  const networkTitle = !checkout
-    ? "远端操作"
-    : checkout.plainDirectory
-      ? "普通目录"
-      : remote
-        ? taskNames[action] + " " + remote
-        : remotes.length ? "请选择远端" : "关联远程仓库";
-  let networkStatus = networkActivity;
-  if (!networkStatus) {
-    if (status.isError && checkout && !checkout.plainDirectory) networkStatus = "状态读取失败";
-    else if (!checkout) networkStatus = "请先选择本地仓库";
-    else if (checkout.plainDirectory) networkStatus = "仅本地文件";
-    else if (status.data?.detached) networkStatus = "已分离 HEAD";
-    else if (!remote) networkStatus = remotes.length ? "在远端菜单中选择" : "选择仓库或粘贴地址";
-    else if (account?.status === "auth_required") networkStatus = "需要重新授权";
-    else if (!account) networkStatus = "请选择访问账号";
-    else if (needsFetch) networkStatus = "地址已变更，请先 Fetch";
-    else if (remoteHasUpdates) networkStatus = "远端有新提交";
-    else if (remoteCheck.isError) networkStatus = "远端更新检查失败";
-    else if (statusUpdated || lastFetch) {
-      networkStatus = (statusUpdated ? "状态更新 " : "上次获取 ") + formatSyncTime(statusUpdated || lastFetch);
-    } else networkStatus = "等待状态同步";
-  }
   const menuItems: Record<string, MenuNode[]> = {
     file: [
       {
@@ -731,7 +541,7 @@ export default function Desktop() {
         disabled: !checkout,
         action: () => {
           if (!checkout) return;
-          void status.refetch();
+          void refreshWorkingQueries(client, checkout.id, true);
           setPopup("");
         },
       },
@@ -962,7 +772,7 @@ export default function Desktop() {
   };
   const branchList = branches.data || [];
   const localBranches = branchList.filter((branch) => !branch.remote);
-  const remoteBranches = branchList.filter((branch) => branch.remote);
+  const remoteBranches = branchList.filter((branch) => branch.remote && !checkout?.remotes.some(r => r.name === branch.remote && r.needsFetch));
   const currentBranch = branchList.find((branch) => branch.current);
   const switchBranch = (name: string) => {
     void execute(async () => {
@@ -1240,14 +1050,14 @@ export default function Desktop() {
               {remote && !account && (
                 <button onClick={() => show("binding")}>配置访问账号</button>
               )}
-              {remote&&checkout&&status.data&&!status.data.detached&&<button disabled={networkDisabled||conflicts} onClick={()=>{setPopup("");void execute(async()=>{
+              {remote&&checkout&&status.data&&!status.data.detached&&<button disabled={networkDisabled||needsFetch||conflicts} onClick={()=>{setPopup("");void execute(async()=>{
                 const task=await api("GitNetwork",checkout.id,remote,"fetch-merge");
                 setFetchForMerge({task,id:checkout.id,source:"refs/remotes/"+remote+"/"+status.data!.branch})
               })}}>获取并合并远端同名分支…</button>}
               {remote && ["fetch", "pull", "push"].map((op) => (
                 <button
                   key={op}
-                  disabled={networkDisabled}
+                  disabled={networkDisabled || (needsFetch && op !== "fetch")}
                   onClick={() => {
                     network(op);
                     setPopup("");
@@ -1466,7 +1276,7 @@ export default function Desktop() {
             </button>
           </div>
         </main>
-      ) : checkout && damagedCheckout ? (
+      ) : checkout && damagedCheckout && !dirtyEditor ? (
         <main className="desktop-plain-directory desktop-damaged-checkout">
           <AlertTriangle size={36} />
           <h1>
@@ -1521,37 +1331,26 @@ export default function Desktop() {
           showModules={()=>showModules(true)}
           showConflicts={()=>openDesk(true)}
           canLeaveRef={canLeaveWorktree}
+          onDirtyChange={setDirtyEditor}
           openRepository={() =>
             void execute(() => api("OpenRepository", selected!.id))
           }
         />
       ) : (
         <div className="desktop-workspace no-repository">
-          <aside className="desktop-sidebar">
-            <div className="desktop-tabs">
-              <button className="active">变更</button>
-              <button disabled>历史</button>
-            </div>
-            <p className="desktop-list-empty">请选择本地仓库</p>
-            <div className="empty-commit">
-              <input disabled placeholder="提交摘要（必填）" />
-              <textarea disabled placeholder="描述" />
-              <button disabled>提交</button>
-            </div>
-          </aside>
           <main className="desktop-detail">
             <div className="desktop-start">
               <FolderGit2 size={42} strokeWidth={1.2} />
               <h2>开始管理你的仓库</h2>
               <div className="desktop-next-actions">
                 <ActionRow
-                  title="添加已有的本地仓库"
-                  action="选择本地目录"
+                  title="打开仓库"
+                  action="打开本地仓库"
                   onClick={() => show("import")}
                 />
                 <ActionRow
-                  title="从 GitHub 克隆仓库"
-                  action="填写仓库地址"
+                  title="克隆仓库"
+                  action="克隆仓库"
                   onClick={() => { setCloneRequest(undefined); show("clone-url"); }}
                 />
                 {!st.accounts.length && <ActionRow
@@ -1780,9 +1579,6 @@ export default function Desktop() {
                     setPendingOperations(n => n + 1);
                     try {
                       await api("ChangeRemote", checkout.id, mode, name, expected, address);
-                      if (mode === "edit") {
-                        setPendingFetch(v => ({ ...v, [remoteKey]: "" }));
-                      }
                       setRemoteChoices(v => ({ ...v, [checkout.id]: mode === "remove" ? "" : name }));
                     } finally {
                       try {
@@ -1898,17 +1694,4 @@ export default function Desktop() {
       )}
     </div>
   );
-}
-
-function formatSyncTime(value: string) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  const now = new Date();
-  const sameDay = date.toDateString() === now.toDateString();
-  return date.toLocaleString("zh-CN", {
-    ...(sameDay ? {} : { month: "2-digit", day: "2-digit" }),
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }

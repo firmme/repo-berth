@@ -40,9 +40,10 @@ func TestWorkingTreeLazyPreservesTrackedAndHidesBuildOutput(t *testing.T) {
 	treeGit(t, repo, "add", "-f", "ignored-but-tracked/code.rs")
 	ctx := context.Background()
 	r := gitexec.Runner{}
+	cache := treeCache{}
 	get := func(dir string, off int, ignored bool) WorkingTreePage {
 		t.Helper()
-		page, err := workingTreeChildren(ctx, r, repo, dir, off, ignored)
+		page, err := cache.children(ctx, r, repo, dir, off, ignored)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -81,7 +82,7 @@ func TestWorkingTreeLazyPreservesTrackedAndHidesBuildOutput(t *testing.T) {
 	if e, ok := find(get("src/deep/leaf", 0, false), "src/deep/leaf/file.txt"); !ok || e.HasChildren {
 		t.Fatal("lazy final file missing")
 	}
-	if _, err := workingTreeChildren(ctx, r, repo, "../outside", 0, false); err == nil {
+	if _, err := cache.children(ctx, r, repo, "../outside", 0, false); err == nil {
 		t.Fatal("path escape accepted")
 	}
 	for i := range 340 {
@@ -93,6 +94,19 @@ func TestWorkingTreeLazyPreservesTrackedAndHidesBuildOutput(t *testing.T) {
 	if a.Next != workingTreePageSize || len(a.Entries) != workingTreePageSize || b.Entries[0].Path == a.Entries[len(a.Entries)-1].Path {
 		t.Fatal("bad pagination")
 	}
+	if len(cache.pages) != 1 {
+		t.Fatal("paged folder not cached")
+	}
+	treeGit(t, repo, "add", "src/item-000")
+	if item, ok := find(get("src", 0, false), "src/item-000"); !ok || !item.Tracked {
+		t.Fatal("stale index")
+	}
+	if e := os.Remove(filepath.Join(repo, "src", "item-001")); e != nil {
+		t.Fatal(e)
+	}
+	if _, ok := find(get("src", 0, false), "src/item-001"); ok {
+		t.Fatal("stale folder")
+	}
 }
 
 func TestWorkingTreeRealGDesk(t *testing.T) {
@@ -101,10 +115,11 @@ func TestWorkingTreeRealGDesk(t *testing.T) {
 		t.Skip("optional real GDesk checkout")
 	}
 	runner := gitexec.Runner{}
+	cache := treeCache{}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	start := time.Now()
-	root, err := workingTreeChildren(ctx, runner, path, "", 0, false)
+	root, err := cache.children(ctx, runner, path, "", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,11 +136,11 @@ func TestWorkingTreeRealGDesk(t *testing.T) {
 		t.Fatal("GDesk apps has no expand hint")
 	}
 	rootElapsed := time.Since(start)
-	apps, err := workingTreeChildren(ctx, runner, path, "apps", 0, false)
+	apps, err := cache.children(ctx, runner, path, "apps", 0, false)
 	if err != nil || len(apps.Entries) == 0 {
 		t.Fatalf("GDesk apps lazy load: %v", err)
 	}
-	server, err := workingTreeChildren(ctx, runner, path, "apps/server/src", 0, false)
+	server, err := cache.children(ctx, runner, path, "apps/server/src", 0, false)
 	if err != nil || len(server.Entries) == 0 {
 		t.Fatalf("GDesk deep lazy load: %v", err)
 	}

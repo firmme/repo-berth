@@ -49,7 +49,7 @@ export interface Checkout {
   repositoryId: string;
   lastOpened: string;
   favorite: boolean;
-  remotes: { name: string; url: string; pushUrl?: string }[];
+  remotes: { name: string; url: string; pushUrl?: string; needsFetch?: boolean }[];
 }
 export interface Binding {
   automatic?: boolean;
@@ -149,19 +149,13 @@ export interface RemoteTracking {
   branch: string;
   ahead: number;
   behind: number;
-}export interface RemoteCheck {
+}
+export interface RemoteCheck {
   remote: string;
   branch: string;
   head: string;
   tracking: string;
   updated: boolean;
-}
-export interface LineEndingRisk {
-  path: string;
-  crlf: number;
-  lf: number;
-  mixed: boolean;
-  policy: string;
 }
 export interface WorkingFileInfo {
   path: string;

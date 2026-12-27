@@ -22,6 +22,7 @@ type Runner struct {
 	Binary             string
 	Progress           func(string)
 	TrustedDirectories []string
+	policy             *endingPolicy
 }
 type Auth struct {
 	URL    string
@@ -61,12 +62,6 @@ type Remote struct {
 	Name    string `json:"name"`
 	URL     string `json:"url"`
 	PushURL string `json:"pushUrl"`
-}
-type FileEntry struct {
-	Path      string `json:"path"`
-	Tracked   bool   `json:"tracked"`
-	Ignored   bool   `json:"ignored"`
-	Directory bool   `json:"directory"`
 }
 type Commit struct {
 	Hash       string   `json:"hash"`
@@ -171,7 +166,7 @@ func (r Runner) runInput(ctx context.Context, dir string, auth *Auth, config []s
 // Re-create its receiver if the existing ownership recovery retries the command.
 func (r Runner) runOutput(ctx context.Context, dir string, auth *Auth, config []string, input string, customStdout func() io.Writer, args ...string) (string, error) {
 	base := []string{"-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "credential.helper=", "-c", "http.followRedirects=false", "-c", "protocol.file.allow=never", "-c", "protocol.ext.allow=never", "-c", "core.fsmonitor=false"}
-	for _, setting := range r.lineEndingConfig(ctx, dir) {
+	for _, setting := range r.effectiveEndings(ctx, dir) {
 		base = append(base, "-c", setting)
 	}
 	env := CleanEnv()
@@ -407,6 +402,7 @@ func embeddedCredentials(raw string) bool {
 	return password || u.Scheme != "ssh"
 }
 func (r Runner) Status(ctx context.Context, path string) (Status, error) {
+	r = r.WithLineEndings(ctx, path)
 	s := Status{Files: []FileStatus{}, Remotes: []Remote{}, Tracking: []RemoteTracking{}}
 	out, err := r.Run(ctx, path, nil, nil, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--renames")
 	if err != nil {
@@ -427,12 +423,22 @@ func (r Runner) Status(ctx context.Context, path string) (Status, error) {
 			}
 		}
 	}
-	if raw, ignored, err := r.lineEndingDiff(ctx, path, false); err == nil {
-		applyNumstat(s.Files, raw, false)
-		s.Files = hideLineEndingChanges(s.Files, ignored, false)
+	// Untracked files do not participate in either Git diff.
+	var worktreeChanged, indexChanged bool
+	for _, file := range s.Files {
+		worktreeChanged = worktreeChanged || (file.Worktree != " " && file.Worktree != "?")
+		indexChanged = indexChanged || (file.Index != " " && file.Index != "?")
 	}
-	if raw, _, err := r.lineEndingDiff(ctx, path, true); err == nil {
-		applyNumstat(s.Files, raw, true)
+	if worktreeChanged {
+		if raw, ignored, err := r.lineEndingDiff(ctx, path, false); err == nil {
+			applyNumstat(s.Files, raw, false)
+			s.Files = hideLineEndingChanges(s.Files, ignored, false)
+		}
+	}
+	if indexChanged {
+		if raw, _, err := r.lineEndingDiff(ctx, path, true); err == nil {
+			applyNumstat(s.Files, raw, true)
+		}
 	}
 	branch, err := r.Run(ctx, path, nil, nil, "symbolic-ref", "--short", "-q", "HEAD")
 	if err != nil {
@@ -656,6 +662,7 @@ func (r Runner) Stage(ctx context.Context, path, file string, stage bool) error 
 }
 
 func (r Runner) StageMany(ctx context.Context, path string, files []string, stage bool) error {
+	r = r.WithLineEndings(ctx, path)
 	wanted := make(map[string]bool, len(files))
 	paths := make([]string, 0, len(files))
 	for _, file := range files {
@@ -676,8 +683,7 @@ func (r Runner) StageMany(ctx context.Context, path string, files []string, stag
 		if err != nil || len(paths) == 0 {
 			return err
 		}
-		_, err = r.Run(ctx, path, nil, nil, append([]string{"add", "--"}, paths...)...)
-		return err
+		return r.runPaths(ctx, path, paths, "add")
 	}
 	raw, err := r.Run(ctx, path, nil, nil, "status", "--porcelain=v1", "-z")
 	if err != nil {
@@ -703,11 +709,25 @@ func (r Runner) StageMany(ctx context.Context, path string, files []string, stag
 	if len(paths) == 0 {
 		return nil
 	}
-	args := append([]string{"restore", "--staged", "--"}, paths...)
+	args := []string{"restore", "--staged"}
 	if _, err := r.Run(ctx, path, nil, nil, "rev-parse", "--verify", "HEAD"); err != nil {
-		args = append([]string{"rm", "--cached", "--"}, paths...)
+		args = []string{"rm", "--cached"}
 	}
-	_, err = r.Run(ctx, path, nil, nil, args...)
+	return r.runPaths(ctx, path, paths, args...)
+}
+
+// Keep a single index transaction even for selections larger than CreateProcessW allows.
+func (r Runner) runPaths(ctx context.Context, path string, files []string, args ...string) error {
+	if len(files) == 0 {
+		return nil
+	}
+	input := strings.Join(files, "\x00") + "\x00"
+	// Keep ordinary selections compatible with older Git versions.
+	if len(input) < 12000 {
+		_, err := r.Run(ctx, path, nil, nil, append(append(args, "--"), files...)...)
+		return err
+	}
+	_, err := r.runInput(ctx, path, nil, nil, input, append(args, "--pathspec-from-file=-", "--pathspec-file-nul")...)
 	return err
 }
 func (r Runner) Commit(ctx context.Context, path, message, name, email string) error {
@@ -738,13 +758,13 @@ func (r Runner) Switch(ctx context.Context, path, name string, create bool) erro
 						name = local
 						break
 					}
-					_, err := r.Run(ctx, path, nil, nil, "switch", "--track", name)
+					_, err := r.Run(ctx, path, nil, nil, "switch", "--no-overwrite-ignore", "--track", name)
 					return err
 				}
 			}
 		}
 	}
-	args := []string{"switch"}
+	args := []string{"switch", "--no-overwrite-ignore", "--no-guess"}
 	if create {
 		args = append(args, "-c")
 	}
@@ -799,14 +819,30 @@ func (r Runner) Network(ctx context.Context, path, operation, remote string, aut
 		}
 		branch := strings.TrimPrefix(strings.TrimSpace(current), "refs/heads/")
 		args = []string{"fetch", "--no-tags", remote, "refs/heads/" + branch + ":refs/remotes/" + remote + "/" + branch}
+	case "refresh-tracking":
+		// Refresh only this remote's branch namespace. Never prune tags or use custom destinations.
+		if !regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$").MatchString(remote) {
+			return model.Err("REMOTE_INVALID", "请在外部 Git 工具中刷新此远端")
+		}
+		for _, other := range remotes {
+			if strings.HasPrefix(other.Name, remote+"/") {
+				return model.Err("REMOTE_INVALID", "远端跟踪路径重叠，请在外部 Git 工具中调整")
+			}
+		}
+		args = []string{"fetch", "--progress", "--prune", "--no-prune-tags", "--no-tags", "--refmap=", remote, "+refs/heads/*:refs/remotes/" + remote + "/*"}
 	case "fetch":
 		args = []string{"fetch", "--progress", remote}
 	case "pull":
-		branch, _, err := r.networkTarget(ctx, path, remote)
+		current, err := r.Run(ctx, path, nil, nil, "symbolic-ref", "-q", "HEAD")
 		if err != nil {
+			return model.Err("DETACHED_HEAD", "当前处于分离 HEAD 状态，请先切换到本地分支")
+		}
+		local := strings.TrimPrefix(strings.TrimSpace(current), "refs/heads/")
+		branch, _ := r.branchUpstream(ctx, path, local).forRemote(remote, local)
+		if _, err = r.Run(ctx, path, &auth, []string{"fetch.recurseSubmodules=false"}, "fetch", "--progress", "--no-recurse-submodules", remote, "refs/heads/"+branch); err != nil {
 			return err
 		}
-		args = []string{"pull", "--ff-only", "--no-rebase", remote, branch}
+		return r.fastForward(ctx, path, current)
 	case "push":
 		branch, _, err := r.networkTarget(ctx, path, remote)
 		if err != nil {
@@ -819,6 +855,14 @@ func (r Runner) Network(ctx context.Context, path, operation, remote string, aut
 		return model.Err("INVALID_OPERATION", "不支持的网络操作")
 	}
 	_, err = r.Run(ctx, path, &auth, []string{"submodule.recurse=false", "fetch.recurseSubmodules=false", "push.followTags=false", "push.recurseSubmodules=no"}, args...)
+	return err
+}
+func (r Runner) fastForward(ctx context.Context, path, expectedBranch string) error {
+	current, err := r.Run(ctx, path, nil, nil, "symbolic-ref", "-q", "HEAD")
+	if err != nil || current != expectedBranch {
+		return model.Err("BRANCH_CHANGED", "拉取期间分支已变化，请刷新重试")
+	}
+	_, err = r.Run(ctx, path, nil, []string{"submodule.recurse=false", "merge.autoStash=false"}, "merge", "--ff-only", "--no-overwrite-ignore", "--no-edit", "FETCH_HEAD")
 	return err
 }
 func (r Runner) Clone(ctx context.Context, url, dest string, auth Auth) error {

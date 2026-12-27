@@ -76,7 +76,7 @@ func (s *Service) CheckoutHealth(id string) (CheckoutHealth, error) {
 	if _, err := runner.Version(ctx); err != nil {
 		return healthFromGitError(err), nil
 	}
-	if _, err := runner.Root(ctx, c.Path); err != nil {
+	if err := checkRoot(ctx, s.runner(), c); err != nil {
 		return healthFromGitError(err), nil
 	}
 	// Root only locates the metadata. Status also reads HEAD, refs and the
@@ -99,7 +99,7 @@ func healthFromGitError(err error) CheckoutHealth {
 		return CheckoutHealth{State: CheckoutUnreadable, Message: "无法读取仓库状态，请稍后重试。"}
 	}
 	switch appErr.Code {
-	case "NOT_REPOSITORY", "GIT_FAILED":
+	case "NOT_REPOSITORY", "GIT_FAILED", "CHECKOUT_CHANGED":
 		return CheckoutHealth{State: CheckoutCorrupted, Message: "Git 无法读取 .git 元数据，仓库可能已损坏。"}
 	case "DUBIOUS_OWNERSHIP":
 		return CheckoutHealth{State: CheckoutOwnership, Message: appErr.Message}

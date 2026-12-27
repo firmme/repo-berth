@@ -1,69 +1,13 @@
 package service
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
-
-func TestLineEndingRisksRespectGitattributesAndFix(t *testing.T) {
-	s, _, _ := newTestService(t, &fakeProvider{})
-	id, dir := importTestRepository(t, s)
-
-	if err := os.WriteFile(filepath.Join(dir, "mixed.txt"), []byte("one\r\ntwo\nthree\r\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	risks, err := s.CheckLineEndingRisks(id, []string{"mixed.txt"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(risks) != 1 || !risks[0].Mixed || risks[0].CRLF != 2 || risks[0].LF != 1 {
-		t.Fatalf("unexpected risks: %+v", risks)
-	}
-	if err := s.FixLineEndings(id, []string{"mixed.txt"}); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "mixed.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(data), "\r") {
-		t.Fatalf("file was not normalized to LF: %q", data)
-	}
-	risks, err = s.CheckLineEndingRisks(id, []string{"mixed.txt"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(risks) != 0 {
-		t.Fatalf("risk remained after fix: %+v", risks)
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("*.crlf text eol=crlf\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "line.crlf"), []byte("one\ntwo\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	risks, err = s.CheckLineEndingRisks(id, []string{"line.crlf"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(risks) != 1 || risks[0].Policy != "crlf" {
-		t.Fatalf("gitattributes policy was not applied: %+v", risks)
-	}
-	if err := s.FixLineEndings(id, []string{"line.crlf"}); err != nil {
-		t.Fatal(err)
-	}
-	data, err = os.ReadFile(filepath.Join(dir, "line.crlf"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "\r\n") {
-		t.Fatalf("crlf policy was not preserved: %q", data)
-	}
-}
 
 func TestSavingUntouchedFilesPreservesBytesAndMtime(t *testing.T) {
 	s, _, _ := newTestService(t, &fakeProvider{})
@@ -167,26 +111,24 @@ func TestNativeStagingConversionNotifiesWithoutRewritingWorkingFile(t *testing.T
 	}
 }
 
-func TestStagedLFDoesNotWarnAboutWorkingLineEndings(t *testing.T) {
+func TestLargeSelectionUsesBoundedGitArguments(t *testing.T) {
 	s, _, _ := newTestService(t, &fakeProvider{})
 	id, dir := importTestRepository(t, s)
-	for _, name := range []string{"mixed.txt", "crlf.txt"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("one\ntwo\n"), 0600); err != nil {
+	var paths []string
+	for i := range 320 {
+		name := fmt.Sprintf("batch %03d [%s].txt", i, strings.Repeat("x", 95))
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("test"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.StageFile(id, name, true); err != nil {
+		paths = append(paths, name)
+	}
+	for _, stage := range []bool{true, false} {
+		if err := s.StageFiles(id, paths, stage); err != nil {
 			t.Fatal(err)
 		}
-		content := "one\r\ntwo\n"
-		if name == "crlf.txt" {
-			content = "one\r\ntwo\r\n"
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
-			t.Fatal(err)
-		}
-		risks, err := s.CheckLineEndingRisks(id, []string{name})
-		if err != nil || len(risks) != 0 {
-			t.Fatalf("normalized index should not warn: %+v %v", risks, err)
+		staged := fixtureGit(t, dir, "diff", "--cached", "--name-only")
+		if stage && len(strings.Split(staged, "\n")) != len(paths) || !stage && staged != "" {
+			t.Fatal("wrong selection")
 		}
 	}
 }

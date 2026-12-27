@@ -8,7 +8,7 @@ import {
   Upload,
   Github,
 } from "lucide-react";
-import { api, errorMessage } from "./api";
+import { api } from "./api";
 import type {
   State,
   Repository,
@@ -19,7 +19,6 @@ import type { Execute } from "./catalog";
 import { refreshCheckoutQueries } from "./git-refresh";
 import {
   DirectoryField,
-  ErrorNotice,
   Field,
   Modal,
 } from "./components";
