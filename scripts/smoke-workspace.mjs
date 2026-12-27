@@ -562,7 +562,7 @@ try {
   );
   await until(`!!document.querySelector('dialog[open] form')`);
   const retry = await evaluate(
-    `(()=>{const f=document.querySelector('dialog form');return {account:f.querySelector('select').value,inputs:Array.from(f.querySelectorAll('input')).map(i=>i.value),text:f.innerText}})()`,
+    `(()=>{const f=document.querySelector('dialog form');return {account:f.querySelector('select').value,inputs:Array.from(f.querySelectorAll('input:not([type=checkbox]):not([type=radio])')).map(i=>i.value),text:f.innerText}})()`,
   );
   assert.equal(retry.account, "work");
   assert(retry.text.includes("Work Name"));
